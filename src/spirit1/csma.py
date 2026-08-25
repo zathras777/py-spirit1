@@ -1,4 +1,5 @@
 """CSMA configuration."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -58,7 +59,7 @@ class CSMAConfig:
 class CSMA:
     """Applies :class:`CSMAConfig` to the device."""
 
-    def __init__(self, spirit: Spirit1Device, config: CSMAConfig|None = None):
+    def __init__(self, spirit: Spirit1Device, config: CSMAConfig | None = None):
         self.spirit: Spirit1Device = spirit
         self.config: CSMAConfig = config or CSMAConfig()
 
@@ -69,10 +70,15 @@ class CSMA:
         registers = [
             (seed >> 8) & 0xFF,
             seed & 0xFF,
-            ((self.config.backoff_prescaler & 0x3F) << 2) | self.config.cca_period.value,
+            ((self.config.backoff_prescaler & 0x3F) << 2)
+            | self.config.cca_period.value,
             self.config.cca_length.value | self.config.max_backoffs,
         ]
         _ = self.spirit.write_registers(Spirit1Registers.CSMA_CONFIG_3, *registers)
-        self.spirit.set_register_bit(Spirit1Registers.PROTOCOL_1, 2, self.config.persist)
-        self.spirit.set_register_bit(Spirit1Registers.PROTOCOL_1, 1, self.config.enabled)
+        self.spirit.set_register_bit(
+            Spirit1Registers.PROTOCOL_1, 2, self.config.persist
+        )
+        self.spirit.set_register_bit(
+            Spirit1Registers.PROTOCOL_1, 1, self.config.enabled
+        )
         return True

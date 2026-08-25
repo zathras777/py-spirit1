@@ -28,10 +28,6 @@ git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "tag $tag already e
 command -v gh >/dev/null || die "GitHub CLI (gh) is required"
 gh auth status >/dev/null || die "authenticate the GitHub CLI with: gh auth login"
 
-if [[ -d dist ]] && find dist -type f -print -quit | grep -q .; then
-    die "dist/ contains existing artifacts; remove or archive them before releasing"
-fi
-
 if $commit_staged; then
     release_action="commit the staged changes, tag"
 else
@@ -43,6 +39,8 @@ read -r -p "Continue? [y/N] " answer
 
 PYTHONPATH=src python -m unittest discover -s tests -q
 rm -rf build src/spirit1.egg-info
+rm -rf dist
+mkdir -p dist
 python -m build
 python -m twine check --strict dist/*
 

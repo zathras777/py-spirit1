@@ -26,7 +26,9 @@ class GpioTests(unittest.TestCase):
             output = FakeOutputDevice(*args, **kwargs)
             return output
 
-        with patch.dict(sys.modules, {"gpiozero": types.SimpleNamespace(OutputDevice=output_device)}):
+        with patch.dict(
+            sys.modules, {"gpiozero": types.SimpleNamespace(OutputDevice=output_device)}
+        ):
             sdn = open_gpiozero_sdn()
 
         self.assertEqual(output.pin, 4)

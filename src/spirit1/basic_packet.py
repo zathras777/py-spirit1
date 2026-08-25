@@ -3,178 +3,273 @@
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from .device import Spirit1Device
 from .enums import CrcMode
-from .receiver import ReceivedMessage, Receiver
+from .irq import IRQ, SpiritIrq
+from .packet_config import PacketConfig
+from .receiver import ReceivedMessage, ReceivedMessageSource
 from .registers import Spirit1Registers
 
 
 @dataclass
+class BasicPacketFilter:
+    """Hardware acceptance rules for received Basic packets.
+
+    Filtering is disabled by default.  When enabled, only explicitly selected
+    criteria are applied. ``destination`` is this receiver's address, while
+    ``control`` is an exact match for all configured control bytes.
+    """
+
+    enabled: bool = False
+    crc: bool = True
+    destination: int | None = None
+    control: bytes | None = None
+
+
+@dataclass
 class BasicPacketConfig:
-    preamble_length: int = 1
-    sync_words: Sequence[int] = field(default_factory=lambda: (0x01,))
-    fixed_length: bool = False
-    fixed_packet_length: int = 0
-    crc_mode: CrcMode = CrcMode.CRC_MODE_OFF
+    """Basic-specific packet settings around shared :class:`PacketConfig`."""
+
+    packet: PacketConfig = field(default_factory=PacketConfig)
     control_length: int = 0
     address_field: bool = False
-    fec: bool = False
-    data_whitening: bool = False
-
-    @property
-    def sync_length(self) -> int:
-        return len(self.sync_words)
+    packet_filter: BasicPacketFilter = field(default_factory=BasicPacketFilter)
 
     def validate(self) -> list[str]:
         errors: list[str] = []
-        if not 1 <= self.preamble_length <= 32:
-            errors.append("Preamble length must be between 1 and 32 bytes")
-        if not 1 <= self.sync_length <= 4:
-            errors.append("Supply between 1 and 4 sync words")
+        errors = self.packet.validate()
         if not 0 <= self.control_length <= 4:
             errors.append("Control length must be between 0 and 4 bytes")
-        if self.fixed_length and not 1 <= self.fixed_packet_length <= 0xFFFF:
-            errors.append("Fixed packet length must be between 1 and 65535 bytes")
+        packet_filter = self.packet_filter
+        if (
+            packet_filter.enabled
+            and packet_filter.crc
+            and self.packet.crc_mode == CrcMode.CRC_MODE_OFF
+        ):
+            errors.append("CRC filtering requires a CRC mode")
+        if packet_filter.destination is not None:
+            if not self.address_field:
+                errors.append("Destination filtering requires address_field=True")
+            elif not 0 <= packet_filter.destination <= 0xFF:
+                errors.append("Destination filter address must be between 0 and 255")
+        if packet_filter.control is not None:
+            if not self.control_length:
+                errors.append(
+                    "Control filtering requires control_length greater than zero"
+                )
+            elif len(packet_filter.control) != self.control_length:
+                errors.append(
+                    "Control filter must contain exactly control_length bytes"
+                )
         return errors
 
 
 @dataclass
 class BasicPacketMessage:
-    """A decoded basic packet, or a message prepared for transmission."""
+    """A decoded Basic packet, or a message prepared for transmission.
+
+    The SPIRIT1 Basic format contains one optional address field: the
+    destination address.  Use :class:`StackPacketMessage` when both source
+    and destination addresses are required.
+    """
 
     payload: bytes
-    source_address: int|None = None
-    destination_address: int|None = None
+    destination_address: int | None = None
     control_data: bytes = b""
-    crc: bytes|None = None
-    raw: ReceivedMessage|None = None
+    crc: bytes | None = None
+    raw: ReceivedMessage | None = None
 
     @property
-    def rssi(self) -> int|None:
+    def rssi(self) -> int | None:
         return self.raw.rssi if self.raw else None
 
     @property
-    def crc_valid(self) -> bool|None:
+    def crc_valid(self) -> bool | None:
         """Whether SPIRIT1 accepted this received packet's CRC, if known."""
         return self.raw.crc_valid if self.raw else None
 
     @property
-    def sqi(self) -> int|None:
+    def sqi(self) -> int | None:
         return self.raw.sqi if self.raw else None
 
     @property
-    def pqi(self) -> int|None:
+    def pqi(self) -> int | None:
         return self.raw.pqi if self.raw else None
 
     @property
-    def agc_word(self) -> int|None:
+    def agc_word(self) -> int | None:
         return self.raw.agc_word if self.raw else None
+
 
 class BasicPacket:
     """Applies :class:`BasicPacketConfig` and streams decoded basic packets."""
 
-    def __init__(self, spirit: Spirit1Device, config: BasicPacketConfig|None = None):
-        self.spirit:Spirit1Device = spirit
-        self.config:BasicPacketConfig = config or BasicPacketConfig()
+    def __init__(self, spirit: Spirit1Device, config: BasicPacketConfig | None = None):
+        self.spirit: Spirit1Device = spirit
+        self.config: BasicPacketConfig = config or BasicPacketConfig()
 
     def apply(self) -> bool:
         if self.config.validate():
             return False
-        self.spirit.set_register_bit(Spirit1Registers.PROTOCOL_1, 0, True)
 
-        filter_options = self.spirit.read_register(Spirit1Registers.PKTFLT_OPTS) & 0xCE
-        if self.config.crc_mode != CrcMode.CRC_MODE_OFF:
-            filter_options |= 0x01
-        _ = self.spirit.write_registers(Spirit1Registers.PKTFLT_OPTS, filter_options)
+        self._apply_packet_filter()
 
+        framing = self.config.packet
         packet_control = [
             (int(self.config.address_field) << 3) | self.config.control_length,
-            (self.config.fixed_packet_length.bit_length() - 1) & 0x0F,
-            (self.config.preamble_length << 3)
-            | ((self.config.sync_length - 1) << 1)
-            | int(not self.config.fixed_length),
-            (int(self.config.crc_mode) << 5)
-            | (int(self.config.data_whitening) << 4)
-            | int(self.config.fec),
+            (framing.fixed_packet_length.bit_length() - 1) & 0x0F,
+            (framing.preamble_length << 3)
+            | ((framing.sync_length - 1) << 1)
+            | int(not framing.fixed_length),
+            (int(framing.crc_mode) << 5)
+            | (int(framing.data_whitening) << 4)
+            | int(framing.fec),
         ]
-        _ = self.spirit.write_registers(Spirit1Registers.PKTCTRL_4, *packet_control)
-        _ = self.spirit.write_registers(Spirit1Registers.SYNC_4, *reversed(self.config.sync_words))
+        self.spirit.write_registers(Spirit1Registers.PKTCTRL_4, *packet_control)
+        self.spirit.write_registers(
+            Spirit1Registers.SYNC_4, *reversed(framing.sync_words)
+        )
         return True
 
-    async def receive(self, receiver: Receiver) -> AsyncIterator[BasicPacketMessage]:
+    def _apply_packet_filter(self) -> None:
+        """Program Basic-packet hardware filtering from ``packet_filter``."""
+        packet_filter = self.config.packet_filter
+        # Preserve only the reserved and RX-timeout OR-select bits.  Criteria
+        # from a previous packet configuration must not leak into this one.
+        filter_options = (
+            self.spirit.read_register(Spirit1Registers.PCKT_FLT_OPTIONS) & 0xC0
+        )
+
+        if packet_filter.enabled:
+            if packet_filter.crc:
+                filter_options |= 0x01
+            if packet_filter.destination is not None:
+                filter_options |= 0x08
+                self.spirit.write_registers(
+                    Spirit1Registers.PCKT_FLT_GOALS_0, packet_filter.destination
+                )
+            if packet_filter.control is not None:
+                filter_options |= 0x20
+                offset = 4 - self.config.control_length
+                self.spirit.write_registers(
+                    Spirit1Registers.PCKT_FLT_GOALS_12 + offset,
+                    *([0xFF] * self.config.control_length),
+                )
+                self.spirit.write_registers(
+                    Spirit1Registers.PCKT_FLT_GOALS_8 + offset,
+                    *packet_filter.control,
+                )
+
+        self.spirit.write_registers(Spirit1Registers.PCKT_FLT_OPTIONS, filter_options)
+        self.spirit.set_register_bit(
+            Spirit1Registers.PROTOCOL_1, 0, packet_filter.enabled
+        )
+
+    async def receive(
+        self, receiver: ReceivedMessageSource
+    ) -> AsyncIterator[BasicPacketMessage]:
         """Convert a raw receiver stream into a basic-packet stream."""
         async for raw_message in receiver.receive():
             yield self.decode(raw_message)
 
     def decode(self, raw_message: ReceivedMessage) -> BasicPacketMessage:
         """Convert an immutable received-message snapshot into a basic packet."""
-        if self.config.address_field:
-            source_address = raw_message.source_address
-            destination_address = raw_message.destination_address
-        else:
-            source_address = destination_address = None
         return BasicPacketMessage(
             payload=bytes(raw_message.payload),
-            source_address=source_address,
-            destination_address=destination_address,
-            control_data=raw_message.control_data[-self.config.control_length:] if self.config.control_length else b"",
+            destination_address=raw_message.destination_address
+            if self.config.address_field
+            else None,
+            control_data=raw_message.control_data[-self.config.control_length :]
+            if self.config.control_length
+            else b"",
             crc=self._decode_crc(raw_message),
             raw=raw_message,
         )
 
-    def transmit(self, message: BasicPacketMessage, timeout: float = 1.0) -> bool:
-        """Write a message to the TX FIFO and wait for transmission to finish."""
+    def transmit(
+        self,
+        message: BasicPacketMessage,
+        timeout: float = 1.0,
+        irq: IRQ | None = None,
+    ) -> bool:
+        """Transmit a Basic packet and optionally wait for ``TX_DATA_SENT``.
+
+        Supplying an :class:`~spirit1.irq.IRQ` configured with
+        :attr:`~spirit1.irq.SpiritIrq.TX_DATA_SENT` confirms that transmission
+        completed. Without one, success means only that the TX FIFO drained.
+        """
         if timeout <= 0:
             raise ValueError("Timeout must be greater than zero")
         if self.config.address_field:
             if message.destination_address is None:
-                raise ValueError("Basic packet address field is enabled, but no destination was supplied")
-            _ = self.spirit.write_registers(Spirit1Registers.RX_SOURCE_ADDR, message.destination_address)
-            if message.source_address is not None:
-                _ = self.spirit.write_registers(Spirit1Registers.TX_SOURCE_ADDR, message.source_address)
-        elif message.source_address is not None or message.destination_address is not None:
-            raise ValueError("Packet addresses require address_field=True")
+                raise ValueError(
+                    "Basic packet address field is enabled, but no destination was supplied"
+                )
+            self.spirit.write_registers(
+                Spirit1Registers.PCKT_FLT_GOALS_3, message.destination_address
+            )
+        elif message.destination_address is not None:
+            raise ValueError(
+                "Basic packet destination addresses require address_field=True"
+            )
         self._write_control_data(message.control_data)
         self._set_payload_length(len(message.payload))
 
         _ = self.spirit.flush_tx_fifo()
         _ = self.spirit.write_linear_fifo(message.payload)
+        if irq is not None:
+            # IRQ status is read-clear; discard configuration or prior-TX
+            # events before starting the transmission being observed.
+            _ = irq.get_status()
         if not self.spirit.start_tx():
             return False
         deadline = time.monotonic() + timeout
-        while self.spirit.linear_fifo_tx_size():
-            if time.monotonic() >= deadline:
-                return False
+        while time.monotonic() < deadline:
+            if irq is not None:
+                status = irq.get_status()
+                if IRQ.check_flag(status, SpiritIrq.TX_FIFO_ERROR):
+                    return False
+                if IRQ.check_flag(status, SpiritIrq.TX_DATA_SENT):
+                    return True
+            elif not self.spirit.linear_fifo_tx_size():
+                return True
             time.sleep(0.01)
-        return True
+        return False
 
-    def _decode_crc(self, raw_message: ReceivedMessage) -> bytes|None:
-        if self.config.crc_mode == CrcMode.CRC_MODE_OFF:
+    def _decode_crc(self, raw_message: ReceivedMessage) -> bytes | None:
+        if self.config.packet.crc_mode == CrcMode.CRC_MODE_OFF:
             return None
         length = 3
-        if self.config.crc_mode == CrcMode.CRC_MODE_7:
+        if self.config.packet.crc_mode == CrcMode.CRC_MODE_7:
             length = 1
-        elif self.config.crc_mode in (CrcMode.CRC_MODE_1021, CrcMode.CRC_MODE_8005):
+        elif self.config.packet.crc_mode in (
+            CrcMode.CRC_MODE_1021,
+            CrcMode.CRC_MODE_8005,
+        ):
             length = 2
         return raw_message.crc[:length]
 
-    def _write_control_data(self, control_data: Sequence[int]) -> None:
+    def _write_control_data(self, control_data: bytes) -> None:
         if not self.config.control_length:
             return
         if len(control_data) < self.config.control_length:
-            raise ValueError("Not enough control-data bytes for the configured packet format")
-        values = control_data[:self.config.control_length]
+            raise ValueError(
+                "Not enough control-data bytes for the configured packet format"
+            )
+        values = control_data[: self.config.control_length]
         register = Spirit1Registers.TX_CTRL_3 + (4 - self.config.control_length)
-        _ = self.spirit.write_registers(register, *values)
+        self.spirit.write_registers(register, *values)
 
     def _set_payload_length(self, payload_length: int) -> None:
-        total_length = payload_length + self.config.control_length + (2 if self.config.address_field else 0)
+        total_length = (
+            payload_length + self.config.control_length + int(self.config.address_field)
+        )
         if not 0 <= total_length <= 0xFFFF:
             raise ValueError("Payload plus packet overhead must fit in 65535 bytes")
-        _ = self.spirit.write_registers(
+        self.spirit.write_registers(
             Spirit1Registers.PKTLEN_1,
             (total_length >> 8) & 0xFF,
             total_length & 0xFF,

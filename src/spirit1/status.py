@@ -5,16 +5,16 @@ from .enums import Spirit1State
 
 class Spirit1Status:
     def __init__(self):
-        self.state:Spirit1State = Spirit1State.STANDBY
-        self.xo_on:bool = False
-        self.ant_select:bool = False
-        self.error_lock:bool = False
-        self.rx_fifo_empty:bool = False
-        self.tx_fifo_full:bool = False
-        self.is_valid:bool = False
+        self.state: Spirit1State = Spirit1State.STANDBY
+        self.xo_on: bool = False
+        self.ant_select: bool = False
+        self.error_lock: bool = False
+        self.rx_fifo_empty: bool = False
+        self.tx_fifo_full: bool = False
+        self.is_valid: bool = False
 
     def update(self, vals: Sequence[int]) -> bool:
-        #self.state = vals[1] >> 1
+        # self.state = vals[1] >> 1
         self.xo_on = (vals[1] & 0x01) == 0x01
         self.ant_select = (vals[0] & 0x08) == 0x08
         self.tx_fifo_full = (vals[0] & 0x04) == 0x04

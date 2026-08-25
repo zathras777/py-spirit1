@@ -1,8 +1,13 @@
 """Python driver for the STMicroelectronics SPIRIT1 RF transceiver."""
 
-from .basic_packet import BasicPacket, BasicPacketConfig, BasicPacketMessage
-from .device import Spirit1Device
-from .diagnostics import dump_configuration
+from .basic_packet import (
+    BasicPacket,
+    BasicPacketConfig,
+    BasicPacketFilter,
+    BasicPacketMessage,
+)
+from .device import Spirit1CommunicationError, Spirit1Device
+from .diagnostics import dump_configuration, format_configuration
 from .formatting import (
     basic_packet_to_dict,
     format_basic_packet,
@@ -10,9 +15,12 @@ from .formatting import (
     to_dict,
 )
 from .gpio import GpioZeroShutdownPin, ShutdownPin, open_gpiozero_sdn
+from .packet_config import PacketConfig
 from .radio import Radio
 from .radio_config import RadioConfig
 from .receiver import ReceivedMessage, Receiver
+from .registers import Spirit1Registers
+from .session import PacketSession, RadioSession
 from .spi import SpiDevice
 from .spidev import open_spidev
 from .stack_packet import (
@@ -22,21 +30,27 @@ from .stack_packet import (
     StackPacketMessage,
 )
 
-__version__ = "0.1.2"
+__version__ = "0.2.0"
 
 __all__ = [
     "BasicPacket",
     "BasicPacketConfig",
+    "BasicPacketFilter",
     "BasicPacketMessage",
     "ExperimentalStackPacketWarning",
     "GpioZeroShutdownPin",
+    "PacketConfig",
+    "PacketSession",
     "Radio",
     "RadioConfig",
+    "RadioSession",
     "ReceivedMessage",
     "Receiver",
     "ShutdownPin",
     "SpiDevice",
+    "Spirit1CommunicationError",
     "Spirit1Device",
+    "Spirit1Registers",
     "StackPacket",
     "StackPacketConfig",
     "StackPacketMessage",
@@ -45,6 +59,7 @@ __all__ = [
     "dump_configuration",
     "format_basic_packet",
     "format_basic_packet_one_line",
+    "format_configuration",
     "open_gpiozero_sdn",
     "open_spidev",
     "to_dict",

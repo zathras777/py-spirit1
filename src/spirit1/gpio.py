@@ -8,11 +8,12 @@ from typing import Protocol
 class ShutdownPin(Protocol):
     """Active-high SPIRIT1 SDN control pin."""
 
-    def get_value(self) -> bool|None:
+    def get_value(self) -> bool | None:
         """Return ``True`` when SDN is high and the radio is shut down."""
 
     def set_value(self, value: bool) -> None:
         """Drive SDN high (shutdown) or low (operate)."""
+
 
 class _OutputDevice(Protocol):
     @property
@@ -40,7 +41,9 @@ class GpioZeroShutdownPin:
         self._output_device.close()
 
 
-def open_gpiozero_sdn(pin: int = 4, *, initial_value: bool|None = None) -> GpioZeroShutdownPin:
+def open_gpiozero_sdn(
+    pin: int = 4, *, initial_value: bool | None = None
+) -> GpioZeroShutdownPin:
     """Open an active-high SDN pin using optional :mod:`gpiozero` support.
 
     The default ``initial_value=None`` preserves the existing pin state rather
@@ -50,8 +53,8 @@ def open_gpiozero_sdn(pin: int = 4, *, initial_value: bool|None = None) -> GpioZ
         from gpiozero import OutputDevice
     except ImportError as error:
         raise RuntimeError(
-            "open_gpiozero_sdn() requires the optional 'gpiozero' dependency; " +
-            "install spirit1[gpio]"
+            "open_gpiozero_sdn() requires the optional 'gpiozero' dependency; "
+            + "install spirit1[gpio]"
         ) from error
     return GpioZeroShutdownPin(
         OutputDevice(pin, active_high=True, initial_value=initial_value),

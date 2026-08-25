@@ -17,15 +17,26 @@ logger = logging.getLogger(__name__)
 Register = Union[Spirit1Registers, int]
 
 
+class Spirit1CommunicationError(OSError):
+    """SPIRIT1 returned no valid status for an SPI transaction."""
+
+
 class Spirit1Device:
     """Low-level SPIRIT1 device driver backed by an SPI transport."""
 
-    def __init__(self, spi: SpiDevice, sdn: ShutdownPin|None = None):
+    def __init__(
+        self,
+        spi: SpiDevice,
+        sdn: ShutdownPin | None = None,
+        *,
+        owns_sdn: bool = False,
+    ):
         self._spi: SpiDevice = spi
-        self._sdn: ShutdownPin|None = sdn
-        self.is_closed:bool = False
-        self.debug_spi:bool = False
-        self.debug_spi_tx:bool = False
+        self._sdn: ShutdownPin | None = sdn
+        self._owns_sdn = owns_sdn
+        self.is_closed: bool = False
+        self.debug_spi: bool = False
+        self.debug_spi_tx: bool = False
         self.status: Spirit1Status = Spirit1Status()
 
         if self.check_communication() and self.status.state == Spirit1State.LOCKWON:
@@ -39,8 +50,12 @@ class Spirit1Device:
         close = getattr(self._spi, "close", None)
         if callable(close):
             _ = close()
+        if self._owns_sdn:
+            close_sdn = getattr(self._sdn, "close", None)
+            if callable(close_sdn):
+                _ = close_sdn()
 
-    def is_shutdown(self) -> bool|None:
+    def is_shutdown(self) -> bool | None:
         """Return whether the optional active-high SDN pin is asserted."""
         return self._sdn is not None and self._sdn.get_value()
 
@@ -56,7 +71,9 @@ class Spirit1Device:
         time.sleep(startup_delay)
         return self.check_communication()
 
-    def hardware_reset(self, shutdown_delay: float = 0.001, startup_delay: float = 0.001) -> bool:
+    def hardware_reset(
+        self, shutdown_delay: float = 0.001, startup_delay: float = 0.001
+    ) -> bool:
         """Pulse SDN high then low, resetting hardware and erasing configuration."""
         if shutdown_delay < 0 or startup_delay < 0:
             raise ValueError("Reset delays must not be negative")
@@ -115,6 +132,20 @@ class Spirit1Device:
         _ = self._spi_xfer(0x01, 0xC0, 0xC1)
         return self.status.is_valid
 
+    def get_mc_state(self) -> Spirit1State:
+        """Read and return the current SPIRIT1 state-machine state.
+
+        This reads ``MC_STATE_0`` directly instead of relying on the status
+        bytes returned by an earlier SPI transaction.  The cached state and
+        XO status are updated to match the register value.
+        """
+        value = self.read_register(Spirit1Registers.MC_STATE_0)
+        state = Spirit1State(value >> 1)
+        self.status.state = state
+        self.status.xo_on = bool(value & 0x01)
+        self.status.is_valid = True
+        return state
+
     # SPI I/O
     def read_register(self, register: Register) -> int:
         """Read and return the value of one register."""
@@ -128,15 +159,32 @@ class Spirit1Device:
         regs: tuple[int, ...] = (0x01, start_address) + tuple(0x0 for _ in range(count))
         return self._spi_xfer(*regs)
 
-    def write_registers(self, start_register: Register, *args: int) -> bytearray:
-        start_address = start_register.value if isinstance(start_register, Spirit1Registers) else start_register
+    def write_registers(self, start_register: Register, *args: int) -> None:
+        """Write consecutive registers or raise if SPIRIT1 does not respond."""
+        if not args:
+            raise ValueError("Supply at least one register value to write")
+        start_address = (
+            start_register.value
+            if isinstance(start_register, Spirit1Registers)
+            else start_register
+        )
         regs = [0x00, start_address] + list(args)
-        vals = self._spi_xfer(*regs)
-        return vals
+        _ = self._spi_xfer(*regs)
 
-    def send_command(self, cmd:Spirit1Commands):
+    def write_registers_verified(self, start_register: Register, *args: int) -> bool:
+        """Write readable registers and verify their values with a read-back.
+
+        This is intentionally opt-in: FIFO, status, and command registers
+        must not be read back as though they were ordinary configuration.
+        """
+        self.write_registers(start_register, *args)
+        return self.read_register_block(start_register, len(args)) == bytearray(args)
+
+    def send_command(self, cmd: Spirit1Commands):
         if not 0x5F < cmd.value < 0x73 and cmd.value not in [0x6E, 0x6F]:
-            logger.error(f"Invalid command: {cmd.value:02x}. Must be between 0x60 and 0x72, but not 0x6E or 0x6F.")
+            logger.error(
+                f"Invalid command: {cmd.value:02x}. Must be between 0x60 and 0x72, but not 0x6E or 0x6F."
+            )
             return
         _ = self._spi_xfer(0x80, cmd.value)
 
@@ -146,22 +194,22 @@ class Spirit1Device:
     def set_register_bit(self, register: Register, bit: int, onoff: bool) -> None:
         value = self.read_register(register)
         value = (value & (0xFF - (1 << bit))) + (onoff << bit)
-        _ = self.write_registers(register, value)
+        self.write_registers(register, value)
 
     def update_register(self, register: Register, mask: int, add: int) -> None:
         val = self.read_register(register)
         val = (val & mask) + add
-        _ = self.write_registers(register, val)
+        self.write_registers(register, val)
 
     # Linear FIFO access
-    def read_linear_fifo(self, nbytes:int) -> bytearray:
+    def read_linear_fifo(self, nbytes: int) -> bytearray:
         if nbytes == 0:
             logger.warning("read_fifo() for 0 bytes?")
             return bytearray()
-        regs = [0x01, 0xff] + [0xff for n in range(nbytes)]
+        regs = [0x01, 0xFF] + [0xFF for n in range(nbytes)]
         return self._spi_xfer(*regs)
 
-    def write_linear_fifo(self, data:AnyStr) -> bytearray:
+    def write_linear_fifo(self, data: AnyStr) -> bytearray:
         regs = [0x0, 0xFF]
         for a in data:
             regs.append(a if isinstance(a, int) else ord(a))
@@ -174,10 +222,9 @@ class Spirit1Device:
         return self.read_register(Spirit1Registers.LINEAR_FIFO_STATUS_1) & 0x7F
 
     # Internal functions...
-    def _spi_xfer(self, *args:int) -> bytearray:
+    def _spi_xfer(self, *args: int) -> bytearray:
         if self.is_closed:
-            logger.warning("Device is closed.")
-            return bytearray()
+            raise RuntimeError("Device is closed")
         if self.debug_spi or (args[0] == 0x00 and self.debug_spi_tx):
             wr = "SPI >>> " + " ".join([f"{x:02x}" for x in args])
             logger.debug(wr)
@@ -185,19 +232,22 @@ class Spirit1Device:
         if self.debug_spi:
             rc = "SPI <<< " + " ".join([f"{x:02x}" for x in vals])
             logger.debug(rc)
-        _ = self.status.update(vals)
+        if len(vals) < 2 or not self.status.update(vals):
+            raise Spirit1CommunicationError(
+                "SPIRIT1 returned an invalid status response: "
+                + " ".join(f"{value:02x}" for value in vals)
+            )
         return bytearray(vals[2:])
-
 
     def _change_state(self, cmd: Spirit1Commands, new_state: Spirit1State) -> bool:
         if self.status.state == Spirit1State.LOCKWON and cmd != Spirit1Commands.SRES:
-                logger.warning(
-                    "Device reported LOCKWON while changing to %s; resetting before retrying",
-                    new_state.name,
-                )
-                if not self.reset():
-                    logger.error("Unable to recover the device from LOCKWON")
-                    return False
+            logger.warning(
+                "Device reported LOCKWON while changing to %s; resetting before retrying",
+                new_state.name,
+            )
+            if not self.reset():
+                logger.error("Unable to recover the device from LOCKWON")
+                return False
 
         self.send_command(cmd)
 

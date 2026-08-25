@@ -4,7 +4,7 @@ import logging
 import math
 
 from .device import Spirit1Device
-from .enums import Spirit1Modulation
+from .enums import CarrierSenseMode, Spirit1Modulation
 from .frequency import Frequency
 from .radio_config import RadioConfig
 from .registers import Spirit1Registers
@@ -21,7 +21,7 @@ DOUBLE_XTAL_THR = 30_000_000
 class Radio:
     """Applies a :class:`RadioConfig` to a SPIRIT1 device."""
 
-    def __init__(self, spirit: Spirit1Device, config: RadioConfig|None = None):
+    def __init__(self, spirit: Spirit1Device, config: RadioConfig | None = None):
         self.spirit: Spirit1Device = spirit
         self.config: RadioConfig = config or RadioConfig()
 
@@ -92,7 +92,9 @@ class Radio:
     @property
     def reference_divider(self) -> bool:
         if self.config.reference_divider is None:
-            raise RuntimeError("Reference divider has not been resolved from the device")
+            raise RuntimeError(
+                "Reference divider has not been resolved from the device"
+            )
         return self.config.reference_divider
 
     @reference_divider.setter
@@ -159,7 +161,9 @@ class Radio:
         # Set the IQC correction optimal values
         _ = self.spirit.write_registers(Spirit1Registers.IQC_1, 0x80, 0xE3)
 
-        self.write_frequency_base()
+        if not self.write_frequency_base():
+            logger.error("Unable to initialise the radio frequency synthesizer")
+            return False
         return True
 
     def _configure_reference_divider(self) -> None:
@@ -176,10 +180,14 @@ class Radio:
         analog_xtal = self.xtal_frequency
         if analog_xtal > DOUBLE_XTAL_THR:
             analog_xtal /= 2
-        self.spirit.set_register_bit(Spirit1Registers.ANA, 6, analog_xtal >= 25e6)
+        self.spirit.set_register_bit(
+            Spirit1Registers.ANA_FUNC_CONF, 6, analog_xtal >= 25e6
+        )
 
     def get_reference_divider(self) -> None:
-        self.reference_divider = not self.spirit.get_register_bit(Spirit1Registers.XO_RCO_TEST, 3)
+        self.reference_divider = not self.spirit.get_register_bit(
+            Spirit1Registers.XO_RCO_TEST, 3
+        )
 
     def set_reference_divider(self, onoff: bool) -> None:
         self.spirit.set_register_bit(Spirit1Registers.XO_RCO_TEST, 3, not onoff)
@@ -187,12 +195,16 @@ class Radio:
 
     def get_digital_divider(self) -> None:
         """Get the current setting of the digital dividers."""
-        self.digital_divider = self.spirit.get_register_bit(Spirit1Registers.SYNTH_CONFIG_HI, 7)
+        self.digital_divider = self.spirit.get_register_bit(
+            Spirit1Registers.SYNTH_CONFIG_HI, 7
+        )
 
     def set_digital_divider(self, onoff: bool) -> bool:
         """Enable or disable the digital dividers."""
         if not self.spirit.standby():
-            logger.warning("Unable to change to standby to set the digital divider flag")
+            logger.warning(
+                "Unable to change to standby to set the digital divider flag"
+            )
             return False
         self.spirit.set_register_bit(Spirit1Registers.SYNTH_CONFIG_HI, 7, onoff)
         _ = self.spirit.ready()
@@ -200,57 +212,88 @@ class Radio:
         return True
 
     def get_channel_number(self):
-        self.channel_number = self.spirit.read_register(Spirit1Registers.CHANNEL_NUMBER) & 0xff
+        self.channel_number = (
+            self.spirit.read_register(Spirit1Registers.CHANNEL_NUMBER) & 0xFF
+        )
 
-    def set_channel_number(self, chan:int):
+    def set_channel_number(self, chan: int):
         self.channel_number = chan
         self.write_channel_number()
 
     def write_channel_number(self):
-        _ = self.spirit.write_registers(Spirit1Registers.CHANNEL_NUMBER, self.channel_number)
+        _ = self.spirit.write_registers(
+            Spirit1Registers.CHANNEL_NUMBER, self.channel_number
+        )
 
     def get_channel_space(self):
-        ch_space_factor = self.spirit.read_register(Spirit1Registers.CHANNEL_SPACE_FACTOR)
-        self.channel_space = int((ch_space_factor * self.xtal_frequency) / CHSPACE_DIVIDER)
+        ch_space_factor = self.spirit.read_register(
+            Spirit1Registers.CHANNEL_SPACE_FACTOR
+        )
+        self.channel_space = int(
+            (ch_space_factor * self.xtal_frequency) / CHSPACE_DIVIDER
+        )
 
-    def set_channel_space(self, space:int):
+    def set_channel_space(self, space: int):
         self.channel_space = space
         self.write_channel_space()
 
     def write_channel_space(self):
-        ch_space_factor = math.floor((self.channel_space * CHSPACE_DIVIDER) / self.xtal_frequency) + 1
-        _ = self.spirit.write_registers(Spirit1Registers.CHANNEL_SPACE_FACTOR, ch_space_factor)
+        ch_space_factor = (
+            math.floor((self.channel_space * CHSPACE_DIVIDER) / self.xtal_frequency) + 1
+        )
+        _ = self.spirit.write_registers(
+            Spirit1Registers.CHANNEL_SPACE_FACTOR, ch_space_factor
+        )
 
     def get_frequency_offset(self):
         vals = self.spirit.read_register_block(Spirit1Registers.FC_OFFSET_HI, 2)
-        self.frequency_offset = int(( (((vals[0] & 0x0F) << 8) + vals[1]) * self.xtal_frequency) / FBASE_DIVIDER)
+        self.frequency_offset = int(
+            ((((vals[0] & 0x0F) << 8) + vals[1]) * self.xtal_frequency) / FBASE_DIVIDER
+        )
 
-    def set_frequency_offset(self, offset:int):
+    def set_frequency_offset(self, offset: int):
         self.frequency_offset = offset
         self.write_frequency_offset()
 
     def write_frequency_offset(self):
-        factor = int((((self.frequency_offset * self.frequency_base.frequency) / PPM_FACTOR) * FBASE_DIVIDER) / self.xtal_frequency)
-        self.spirit.update_register(Spirit1Registers.FC_OFFSET_HI, 0xF0, (factor >> 8) & 0x0F)
+        factor = int(
+            (
+                ((self.frequency_offset * self.frequency_base.frequency) / PPM_FACTOR)
+                * FBASE_DIVIDER
+            )
+            / self.xtal_frequency
+        )
+        self.spirit.update_register(
+            Spirit1Registers.FC_OFFSET_HI, 0xF0, (factor >> 8) & 0x0F
+        )
         _ = self.spirit.write_registers(Spirit1Registers.FC_OFFSET_LO, factor & 0xFF)
 
     def get_synth_word(self) -> int:
         vals = self.spirit.read_register_block(Spirit1Registers.SYNT_3, 4)
-        return ((vals[0] & 0x1F) << 21) + (vals[1] << 13) + (vals[2] << 5) + ((vals[3] & 0xF8) >> 3)
+        return (
+            ((vals[0] & 0x1F) << 21)
+            + (vals[1] << 13)
+            + (vals[2] << 5)
+            + ((vals[3] & 0xF8) >> 3)
+        )
 
     def get_frequency_base(self):
-        synth_word:int = self.get_synth_word()
-        band:int = self._get_band()
-        self.frequency_base = Frequency.calculate(synth_word, self.xtal_frequency, self.reference_divider, band)
+        synth_word: int = self.get_synth_word()
+        band: int = self._get_band()
+        self.frequency_base = Frequency.calculate(
+            synth_word, self.xtal_frequency, self.reference_divider, band
+        )
 
     def set_frequency_base(self, freq: int) -> bool:
         poss = Frequency(freq)
         if not poss.is_possible():
-            logger.warning("Unable to set the new base frequency to %d as it's ouwith permitted bands", freq)
+            logger.warning(
+                "Unable to set the new base frequency to %d as it's ouwith permitted bands",
+                freq,
+            )
             return False
         self.frequency_base = poss
-        self.write_frequency_base()
-        return True
+        return self.write_frequency_base()
 
     def set_modulation_scheme(self, scheme: Spirit1Modulation) -> None:
         self.modulation = scheme
@@ -260,36 +303,47 @@ class Radio:
         self.spirit.update_register(Spirit1Registers.MOD0, 0x8F, self.modulation.value)
 
     def write_if_offsets(self):
-        if_off= (3.0 * 480140) / (self.xtal_frequency >> 12) - 64
+        if_off = (3.0 * 480140) / (self.xtal_frequency >> 12) - 64
         _ = self.spirit.write_registers(Spirit1Registers.IF_OFFSET_ANA, round(if_off))
 
         if self.xtal_frequency >= DOUBLE_XTAL_THR:
-            if_off= (3.0 * 480140) / (self.xtal_frequency >> 13) - 64
+            if_off = (3.0 * 480140) / (self.xtal_frequency >> 13) - 64
         _ = self.spirit.write_registers(Spirit1Registers.IF_OFFSET_DIG, round(if_off))
 
-    def write_frequency_base(self, do_calibration:bool=True):
-        """ Sets the synth word and the band select registers according to the
-            provided base frequency.
+    def write_frequency_base(self, do_calibration: bool = True) -> bool:
+        """Sets the synth word and the band select registers according to the
+        provided base frequency.
         """
-        fc = self.frequency_base.offset(self.frequency_offset + self.channel_space * self.channel_number)
-        self.spirit.update_register(Spirit1Registers.SYNTH_CONFIG_HI, 0xF9, fc.vco().value)
-        _ = self.spirit.write_registers(Spirit1Registers.SYNT_3, *fc.synt_reg_values(self.reference_divider, self.xtal_frequency))
+        fc = self.frequency_base.offset(
+            self.frequency_offset + self.channel_space * self.channel_number
+        )
+        self.spirit.update_register(
+            Spirit1Registers.SYNTH_CONFIG_HI, 0xF9, fc.vco().value
+        )
+        _ = self.spirit.write_registers(
+            Spirit1Registers.SYNT_3,
+            *fc.synt_reg_values(self.reference_divider, self.xtal_frequency),
+        )
 
         if do_calibration and not self.vco_calibration():
-                logger.warning("Unable to calibrate the base frequency %d", fc.frequency)
+            logger.error("Unable to calibrate the base frequency %d", fc.frequency)
+            return False
+        return True
 
     def get_datarate(self):
         factor = 5 + int(self.digital_divider)
         val = self.spirit.read_register_block(Spirit1Registers.MOD1, 2)
-        self.datarate = ((self.xtal_frequency >> factor) * (256 + val[0])) >> (23 - (val[1] & 0x0f))
+        self.datarate = ((self.xtal_frequency >> factor) * (256 + val[0])) >> (
+            23 - (val[1] & 0x0F)
+        )
 
-    def set_datarate(self, rate:int):
+    def set_datarate(self, rate: int):
         self.datarate = rate
         self.write_datarate_me()
 
     def write_datarate_me(self):
-        pce:int = -1
-        factor:int = 20 + int(self.digital_divider)
+        pce: int = -1
+        factor: int = 20 + int(self.digital_divider)
         for i in range(15, -1, -1):
             if self.datarate >= (self.xtal_frequency >> int(factor - i)):
                 pce = i
@@ -300,16 +354,19 @@ class Radio:
         self.spirit.update_register(Spirit1Registers.MOD0, 0xF0, pce)
 
         factor = 5 + int(self.digital_divider)
-        mantissa_base = int(
-            self.datarate * ((1 << (23 - pce)) / (self.xtal_frequency >> factor))
-        ) - 256
+        mantissa_base = (
+            int(self.datarate * ((1 << (23 - pce)) / (self.xtal_frequency >> factor)))
+            - 256
+        )
         candidates = [
             mantissa
             for mantissa in range(mantissa_base - 1, mantissa_base + 2)
             if 0 <= mantissa <= 0xFF
         ]
         if not candidates:
-            raise ValueError("Datarate cannot be represented by the current XTAL configuration")
+            raise ValueError(
+                "Datarate cannot be represented by the current XTAL configuration"
+            )
         pcm = min(
             candidates,
             key=lambda mantissa: abs(
@@ -322,7 +379,7 @@ class Radio:
     def write_frequency_deviation_me(self):
         xtal_div_tmp = self.xtal_frequency / (1 << 18)
 
-        pce:int = 0
+        pce: int = 0
         for i in range(10):
             a = xtal_div_tmp * (7.5 * (1 << i))
             if self.freq_deviation < a:
@@ -343,24 +400,104 @@ class Radio:
             pcm -= 1
         self.spirit.update_register(Spirit1Registers.FDEV0, 0xF8, (pcm & 0x07))
 
-    def set_bandwidth(self, bandwidth:int):
+    def set_bandwidth(self, bandwidth: int):
         self.bandwidth = bandwidth
         self.write_channel_bandwidth_me()
 
     def write_channel_bandwidth_me(self):
         dig_divider = 1 if self.digital_divider else 2
         chflt_factor = (self.xtal_frequency / dig_divider) / 100
-        s_vectnBandwidth26M:list[int] = [
-            8001, 7951, 7684, 7368, 7051, 6709, 6423, 5867, 5414,
-            4509, 4259, 4032, 3808, 3621, 3417, 3254, 2945, 2703,
-            2247, 2124, 2015, 1900, 1807, 1706, 1624, 1471, 1350,
-            1123, 1062, 1005,  950,  903,  853,  812,  735,  675,
-            561,  530,  502,  474,  451,  426,  406,  367,  337,
-            280,  265,  251,  237,  226,  213,  203,  184,  169,
-            140,  133,  126,  119,  113,  106,  101,   92,   84,
-            70,   66,   63,   59,   56,   53,   51,   46,   42,
-            35,   33,   31,   30,   28,   27,   25,   23,   21,
-            18,   17,   16,   15,   14,   13,   13,   12,   11
+        s_vectnBandwidth26M: list[int] = [
+            8001,
+            7951,
+            7684,
+            7368,
+            7051,
+            6709,
+            6423,
+            5867,
+            5414,
+            4509,
+            4259,
+            4032,
+            3808,
+            3621,
+            3417,
+            3254,
+            2945,
+            2703,
+            2247,
+            2124,
+            2015,
+            1900,
+            1807,
+            1706,
+            1624,
+            1471,
+            1350,
+            1123,
+            1062,
+            1005,
+            950,
+            903,
+            853,
+            812,
+            735,
+            675,
+            561,
+            530,
+            502,
+            474,
+            451,
+            426,
+            406,
+            367,
+            337,
+            280,
+            265,
+            251,
+            237,
+            226,
+            213,
+            203,
+            184,
+            169,
+            140,
+            133,
+            126,
+            119,
+            113,
+            106,
+            101,
+            92,
+            84,
+            70,
+            66,
+            63,
+            59,
+            56,
+            53,
+            51,
+            46,
+            42,
+            35,
+            33,
+            31,
+            30,
+            28,
+            27,
+            25,
+            23,
+            21,
+            18,
+            17,
+            16,
+            15,
+            14,
+            13,
+            13,
+            12,
+            11,
         ]
 
         me = 0
@@ -374,7 +511,10 @@ class Radio:
             chfltCalculation: list[float] = [0.0, 0.0, 0.0]
             for j in range(3):
                 if 0 <= (me_tmp + j - 1) <= 89:
-                    chfltCalculation[j] = self.bandwidth - (s_vectnBandwidth26M[me_tmp + j -1] * chflt_factor) / 2600
+                    chfltCalculation[j] = (
+                        self.bandwidth
+                        - (s_vectnBandwidth26M[me_tmp + j - 1] * chflt_factor) / 2600
+                    )
                 else:
                     chfltCalculation[j] = float("inf")
 
@@ -383,119 +523,177 @@ class Radio:
                 if abs(chfltCalculation[j]) < chfltDelta:
                     chfltDelta = abs(chfltCalculation[j])
                     me = me_tmp + j - 1
-        val = ((int(me % 9) & 0x0f) << 4) + (int(me / 9) & 0x0f)
+        val = ((int(me % 9) & 0x0F) << 4) + (int(me / 9) & 0x0F)
         self.spirit.write_registers(Spirit1Registers.CHFLT, val)
 
     # VCO
     def vco_calibration(self) -> bool:
-        c_standby:bool = False
-        c_restore:bool = False
+        was_standby = False
+        restore_reference_divider = False
+        vco_tx: int | None = None
+        vco_rx: int | None = None
 
-        if self.xtal_frequency > DOUBLE_XTAL_THR and not self.reference_divider:
-            c_restore = True
-            self.set_reference_divider(True)
-            self.write_frequency_base(False)
+        try:
+            if self.xtal_frequency > DOUBLE_XTAL_THR and not self.reference_divider:
+                restore_reference_divider = True
+                self.set_reference_divider(True)
+                _ = self.write_frequency_base(False)
 
-        # Increase the VCO current
-        self.spirit.write_registers(Spirit1Registers.VCO_CONFIG, 0x19)
+            # Increase the VCO current while obtaining calibration words.
+            self.spirit.write_registers(Spirit1Registers.VCO_CONFIG, 0x19)
+            self.enable_vco_calibration(True)
 
-        self.enable_vco_calibration(True)
+            if not self.spirit.refresh_status():
+                return False
+            if self.spirit.is_standby():
+                was_standby = True
+                if not self.spirit.ready():
+                    return False
 
-        self.spirit.refresh_status()
-        if self.spirit.is_standby():
-            c_standby = True
+            if not self.spirit.lock_tx():
+                return False
+            vco_tx = self.get_vco_calibration_data()
+
             if not self.spirit.ready():
                 return False
+            if not self.spirit.lock_rx():
+                return False
+            vco_rx = self.get_vco_calibration_data()
 
-        if not self.spirit.lock_tx():
-            return False
+            if not self.spirit.ready():
+                return False
+        finally:
+            # Do not leave the device in calibration mode after any failed
+            # state transition. This previously made a later RX/TX failure
+            # obscure the original calibration failure.
+            self.enable_vco_calibration(False)
+            _ = self.spirit.write_registers(Spirit1Registers.VCO_CONFIG, 0x11)
+            if restore_reference_divider:
+                self.set_reference_divider(False)
+                # Restore the divider-specific synth value without recursing
+                # into this calibration routine.
+                _ = self.write_frequency_base(False)
+            if was_standby:
+                _ = self.spirit.standby()
 
-        vcoTx = self.get_vco_calibration_data()
-
-        if not self.spirit.ready():
-            return False
-
-        if not self.spirit.lock_rx():
-            return False
-
-        vcoRx = self.get_vco_calibration_data()
-
-        if not self.spirit.ready():
-            return False
-
-        if c_standby:
-            self.spirit.standby()
-
-        self.enable_vco_calibration(False)
-
-        # Restore the VCO current
-        self.spirit.write_registers(Spirit1Registers.VCO_CONFIG, 0x11)
-
-        if c_restore:
-            self.set_reference_divider(False)
-            # This write restores the divider-specific synth value. Calibrating
-            # again here would recursively enter vco_calibration().
-            self.write_frequency_base(False)
-
-        self.set_vco_calibration_data_tx(vcoTx)
-        self.set_vco_calibration_data_rx(vcoRx)
-
+        self.set_vco_calibration_data_tx(vco_tx)
+        self.set_vco_calibration_data_rx(vco_rx)
         return True
 
-    def enable_vco_calibration(self, onoff:bool):
+    def enable_vco_calibration(self, onoff: bool):
         self.spirit.set_register_bit(Spirit1Registers.PROTOCOL_2, 1, onoff)
 
-    def enable_rco_calibration(self, onoff:bool):
+    def enable_rco_calibration(self, onoff: bool):
         self.spirit.set_register_bit(Spirit1Registers.PROTOCOL_2, 2, onoff)
 
     def get_vco_calibration_data(self) -> int:
         return self.spirit.read_register(Spirit1Registers.RCO_VCO_CALIBR_OUT0) & 0x7F
 
-    def set_vco_calibration_data_tx(self, cal:int):
+    def set_vco_calibration_data_tx(self, cal: int):
         self.spirit.write_registers(Spirit1Registers.RCO_VCO_CALIBR_IN1, cal)
 
-    def set_vco_calibration_data_rx(self, cal:int):
+    def set_vco_calibration_data_rx(self, cal: int):
         self.spirit.write_registers(Spirit1Registers.RCO_VCO_CALIBR_IN0, cal)
 
-    def set_afc_freeze_on_sync(self, onoff:bool):
+    def set_afc_freeze_on_sync(self, onoff: bool):
         self.spirit.set_register_bit(Spirit1Registers.AFC_2, 7, onoff)
+
+    # Receiver signal and carrier-sense configuration
+    def get_rssi_threshold(self) -> int:
+        """Return the raw ``RSSI_TH`` threshold register value (0 to 255)."""
+        return self.spirit.read_register(Spirit1Registers.RSSI_TH)
+
+    def set_rssi_threshold(self, threshold: int) -> None:
+        """Set the raw ``RSSI_TH`` threshold without changing other RX settings."""
+        if not 0 <= threshold <= 0xFF:
+            raise ValueError("RSSI threshold must be between 0 and 255")
+        _ = self.spirit.write_registers(Spirit1Registers.RSSI_TH, threshold)
+
+    def get_rssi_threshold_dbm(self) -> float:
+        """Return the carrier-sense threshold in dBm, in 0.5 dB steps."""
+        return self.get_rssi_threshold() / 2 - 130
+
+    def set_rssi_threshold_dbm(self, threshold_dbm: float) -> None:
+        """Set the closest representable carrier-sense threshold in dBm."""
+        raw_threshold = round((threshold_dbm + 130) * 2)
+        self.set_rssi_threshold(raw_threshold)
+
+    def get_last_packet_rssi(self) -> int:
+        """Return the raw RSSI value captured for the most recent packet."""
+        return self.spirit.read_register(Spirit1Registers.RSSI_LEVEL)
+
+    def get_last_packet_rssi_dbm(self) -> float:
+        """Return the RSSI of the most recent packet in dBm."""
+        return self.get_last_packet_rssi() / 2 - 130
+
+    def get_carrier_sense_mode(self) -> CarrierSenseMode:
+        """Return the static or dynamic carrier-sense mode."""
+        return CarrierSenseMode(
+            (self.spirit.read_register(Spirit1Registers.RSSI_FLT) >> 2) & 0x03
+        )
+
+    def set_carrier_sense_mode(self, mode: CarrierSenseMode) -> None:
+        """Set carrier-sense mode without changing the RSSI filter gain."""
+        try:
+            mode = CarrierSenseMode(mode)
+        except ValueError as error:
+            raise ValueError("Invalid carrier-sense mode") from error
+        self.spirit.update_register(Spirit1Registers.RSSI_FLT, 0xF3, mode.value << 2)
+
+    def get_rssi_filter_gain(self) -> int:
+        """Return the ``RSSI_FLT`` filter gain setting (0 to 15)."""
+        return self.spirit.read_register(Spirit1Registers.RSSI_FLT) >> 4
+
+    def set_rssi_filter_gain(self, gain: int) -> None:
+        """Set the RSSI filter gain without changing carrier-sense mode."""
+        if not 0 <= gain <= 0x0F:
+            raise ValueError("RSSI filter gain must be between 0 and 15")
+        self.spirit.update_register(Spirit1Registers.RSSI_FLT, 0x0F, gain << 4)
 
     def get_agc(self) -> bool:
         return self.spirit.get_register_bit(Spirit1Registers.AGCCTRL_0, 7)
 
-    def set_agc(self, onoff:bool):
+    def set_agc(self, onoff: bool):
         self.spirit.set_register_bit(Spirit1Registers.AGCCTRL_0, 7, onoff)
 
     # Power management
-    def set_pa_level_dbm(self, idx:int, pwr:float) -> bool:
+    def set_pa_level_dbm(self, idx: int, pwr: float) -> bool:
         if not 0 <= idx <= 7:
-            logger.warning("Incorrect index for Power Level. Must be between 0 and 7 not %d", idx)
+            logger.warning(
+                "Incorrect index for Power Level. Must be between 0 and 7 not %d", idx
+            )
             return False
         paLevelValue = self.get_dbm_2_reg(pwr)
         try:
-            register = Spirit1Registers[f"PA_POWER_{7 - idx}"]
+            # PA_POWER_1 contains PA_LEVEL_0 through PA_POWER_8 containing
+            # PA_LEVEL_7.  PA_LEVEL_MAX_INDEX selects by that level index.
+            register = Spirit1Registers[f"PA_POWER_{idx + 1}"]
         except KeyError:
             logger.warning("Unable to find a power register for level %d", idx)
             return False
-        #address = 0x10 + 7 - idx
+        # address = 0x10 + 7 - idx
         self.spirit.write_registers(register, paLevelValue)
         return True
 
-    def set_pa_level_max_index(self, idx:int) -> bool:
-        """ Sets a specific PA_LEVEL_MAX_INDEX. """
+    def set_pa_level_max_index(self, idx: int) -> bool:
+        """Sets a specific PA_LEVEL_MAX_INDEX."""
         if idx < 0 or idx > 7:
-            logger.warning("Invalid index for max power level index. Must be between 0 and 7.")
+            logger.warning(
+                "Invalid index for max power level index. Must be between 0 and 7."
+            )
             return False
         self.spirit.update_register(Spirit1Registers.PA_POWER_0, 0xF8, idx)
         return True
 
-    def get_dbm_2_reg(self, pwr:float) -> int:
-        """ Returns the PA register value that corresponds to the passed dBm power. """
+    def get_dbm_2_reg(self, pwr: float) -> int:
+        """Returns the PA register value that corresponds to the passed dBm power."""
         pwr_factors: list[float] = self.frequency_base.power_factors()
 
         if pwr > 0 and (13.0 / pwr_factors[2] - pwr_factors[3] / pwr_factors[2]) < pwr:
             reg = pwr_factors[0] * pwr + pwr_factors[1]
-        elif pwr <= 0 and (40.0 / pwr_factors[2] - pwr_factors[3] / pwr_factors[2]) > pwr:
+        elif (
+            pwr <= 0 and (40.0 / pwr_factors[2] - pwr_factors[3] / pwr_factors[2]) > pwr
+        ):
             reg = pwr_factors[4] * pwr + pwr_factors[5]
         else:
             reg = pwr_factors[2] * pwr + pwr_factors[3]
@@ -512,4 +710,9 @@ class Radio:
 
     def _get_synth_word(self) -> int:
         vals = self.spirit.read_register_block(Spirit1Registers.SYNT_3, 4)
-        return ((vals[0] & 0x1F) << 21) + (vals[1] << 13) + (vals[2] << 5) + ((vals[3] & 0xF8) >> 3)
+        return (
+            ((vals[0] & 0x1F) << 21)
+            + (vals[1] << 13)
+            + (vals[2] << 5)
+            + ((vals[3] & 0xF8) >> 3)
+        )

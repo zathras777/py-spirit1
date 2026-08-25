@@ -1,6 +1,10 @@
 # py-spirit1
-Python library to support using the SPIRIT1 RF chip
+
+Python library to support using the SPIRIT1 RF chip. The datasheet for this chip can be found on the STMicro Website.
+
 https://www.st.com/resource/en/datasheet/spirit1.pdf
+
+For development, the IDS01A4 board was used attached to a RaspberryPi using SPI. https://www.st.com/resource/en/data_brief/x-nucleo-ids01a4.pdf
 
 ## Install
 
@@ -19,57 +23,50 @@ python -m pip install '.[raspberry-pi]'
 ## Usage
 
 ```python
-from spirit1 import Radio, RadioConfig, open_gpiozero_sdn, open_spidev
+from spirit1 import Radio, RadioConfig, open_spidev
 
-sdn = open_gpiozero_sdn(4)  # BCM GPIO4, physical header pin 7
-spirit = open_spidev(bus=0, device=0, speed_hz=250_000, sdn=sdn)
+spirit = open_spidev(
+    bus=0,
+    device=0,
+    speed_hz=250_000,
+    sdn=4,  # BCM GPIO4, physical header pin 7
+)
 try:
-    if spirit.is_shutdown() and not spirit.wake():
-        raise RuntimeError("SPIRIT1 did not respond after waking")
     if not spirit.check_communication():
         raise RuntimeError("SPIRIT1 is not responding")
 
     config = RadioConfig(base_frequency=868_200_000, datarate=50_000)
     radio = Radio(spirit, config)
-    radio.init_device()
+    if not radio.init_device():
+        raise RuntimeError("Unable to initialise the radio")
 
     # Configure and use the radio as required.
 finally:
     spirit.close()
-    sdn.close()
 
 ```
 
-There is a small script that can dump the device configuration via the various SPI registers.
+Passing an integer to `sdn` is the Raspberry Pi convenience path: it is a BCM
+GPIO number, is driven low before SPIRIT1 is contacted, and is closed with the
+device. On other platforms, pass a `ShutdownPin` adapter instead.
+
+There is a small script that dumps all known configuration and runtime registers, with
+decoded context for common RF and packet settings. IRQ status is not read by default,
+because reading it clears its latched flags; add `--include-irq-status` when required.
 
 ```shell
 $ PYTHONPATH=src python examples/dump_config.py --bus 0 --device 0
 
-SPIRIT1 configuration:
-  0x01 ANA                      0xC0
-  0x07 IF_OFFSET_ANA            0x36
-  0x08 SYNT_3                   0x2D
-  0x09 SYNT_2                   0x05
-  0x0A SYNT_1                   0xE3
-  0x0B SYNT_0                   0x51
-  0x0C CHANNEL_SPACE_FACTOR     0x84
-  0x0D IF_OFFSET_DIG            0xAC
-  0x0E FC_OFFSET_HI             0x00
-  0x0F FC_OFFSET_LO             0x00
-  0x10 PA_POWER_8               0x03
-  0x11 PA_POWER_7               0x01
-  0x12 PA_POWER_6               0x1A
-  0x13 PA_POWER_5               0x25
-  0x14 PA_POWER_4               0x35
-  0x15 PA_POWER_3               0x40
-  0x16 PA_POWER_2               0x4E
-  0x17 PA_POWER_1               0x00
-  0x18 PA_POWER_0               0x00
-  0x1A MOD1                     0x06
-  0x1B MOD0                     0x5B
-  0x1C FDEV0                    0x45
+SPIRIT1 register dump:
+  Runtime values are snapshots and may change while the dump is read.
+  0x01 ANA_FUNC_CONF            0xC0  analogue function configuration
+  0x07 IF_OFFSET_ANA            0x36  configuration register
+  0x08 SYNT_3                   0x2D  frequency synthesizer word
   ...
 ```
+
+The values naturally depend on the configuration currently stored in your
+radio.
 
 To simply view messages via the device, the example script does that using a radio configuration that works for me. It may not find any messages for you and may well need adjusting.
 
@@ -78,7 +75,7 @@ $ PYTHONPATH=src python examples/example.py 10
 01:59:01 DEBUG selector_events - __init__: Using selector: EpollSelector
 Trying to receive 10 messages.
 Message: 
-  From Address: 0xff
+  Destination Address: 0xff
   Control Data: c6 00 07 06
   CRC Data:     d6 8e c1
   RSSI: 97  SQI: 32  PQI: 12  AGC_WORD: 8
@@ -86,11 +83,105 @@ Message:
 ...
 ```
 
+For two-device development, `examples/ping_pong.py` exchanges Basic-packet
+messages using explicit destination addresses. Run one host as each role with
+the addresses reversed:
+
+```shell
+PYTHONPATH=src python examples/ping_pong.py ping --local-address 1 --peer-address 2
+PYTHONPATH=src python examples/ping_pong.py pong --local-address 2 --peer-address 1
+```
+
+Basic packets do not carry a source address, so the peer address is supplied on
+the command line. The example is also a useful smoke test for radio settings,
+packet framing, RX/TX transitions, and CRC handling.
+
+To send a configurable number of test packets without a peer, use the
+module-based transmitter example:
+
+```shell
+PYTHONPATH=src python examples/example_tx.py --count 20 --interval 1
+```
+
+To inspect all frames accepted by the known Basic-packet framing—without
+destination, control, or hardware CRC filtering—use:
+
+```shell
+PYTHONPATH=src python examples/capture_all_basic.py
+```
+
+It prints raw FIFO payload, all control-status bytes, address/CRC snapshots,
+and RSSI/SQI/PQI values. It is useful for protocol discovery, but its
+`PacketConfig` must still match the transmitter's on-air framing.
+
+### Coordinating receive and transmit
+
+`PacketSession` is the preferred owner of a radio used for both receiving and
+transmitting. Bind it to the configured packet format once; it keeps a bounded
+queue of raw frames, pauses RX for a transmission, and restores RX afterwards.
+This avoids a receiver and transmitter concurrently clearing IRQ status or
+changing state.
+
+```python
+from spirit1 import PacketSession
+
+session = PacketSession(packet, irq, max_pending_frames=100)
+await session.start()
+try:
+    async for message in session.receive():
+        # Process a decoded BasicPacketMessage or StackPacketMessage.
+        ...
+finally:
+    await session.close()
+```
+
+`dropped_frames` reports an application that cannot consume frames quickly
+enough. Use `session.raw_session` for raw capture or diagnostics; a single
+session stream should normally have one consumer.
+
+### Basic-packet filtering
+
+Basic-packet hardware filtering is opt-in. This avoids unexpectedly dropping
+packets while discovering a protocol. Enable only the criteria your receiver
+should enforce:
+
+```python
+from spirit1 import BasicPacketConfig, BasicPacketFilter, PacketConfig
+from spirit1.enums import CrcMode
+
+config = BasicPacketConfig(
+    packet=PacketConfig(
+        preamble_length=5,
+        sync_words=(0x5A, 0x47, 0x52, 0x50),
+        crc_mode=CrcMode.CRC_MODE_1021,
+    ),
+    address_field=True,
+    control_length=2,
+    packet_filter=BasicPacketFilter(
+        enabled=True,
+        destination=0x02,  # This receiver's address
+        control=b"\xA1\xB2",
+    ),
+)
+```
+
+With filtering enabled, CRC checking is selected by default when a CRC mode is
+configured. A packet is delivered only when every selected criterion passes.
+Set `enabled=False` to inspect all packets in software instead.
+
+### Configuration layers
+
+`RadioConfig` contains RF/PHY settings such as frequency, data rate,
+modulation, bandwidth, and AFC. `PacketConfig` contains framing shared by the
+SPIRIT1 hardware packet formats: preamble, sync words, length mode, CRC, FEC,
+and whitening. `BasicPacketConfig` and `StackPacketConfig` compose a
+`PacketConfig` and add only their format-specific fields.
+
 ## Background
 
-While trying to figure out the RF communication protocol for a small remote I discovered that it used the Spirit1 RF chip. To delve further into the protocol and to simplify collection while also permitting me to have transmit ability to replace the remote entirely, I got a Nucleo IDS01A5 development board.
+While trying to figure out the RF communication protocol for a small remote I discovered that it used the Spirit1 RF chip. To delve further into the protocol and to simplify collection while also permitting me to have transmit ability to replace the remote entirely, I got an X-NUCLEO-IDS01A4 development board.
 
-- https://www.st.com/en/ecosystems/x-nucleo-ids01a5.html
+- https://www.st.com/en/ecosystems/x-nucleo-ids01a4.html
 
 After attaching this to a RaspberryPi, I was able to control the chip and retrieve messages using this library.
 
@@ -105,10 +196,13 @@ $ PYTHONPATH=src python examples/dump_config.py --bus 0 --device 0
 ## Limitations
 Presently only a fraction of the full functionality is implemented.
 
-- Basic-packet receive and transmit support is implemented.
+- Basic-packet receive and transmit support is implemented. Basic packets have
+  one optional destination-address field; use the experimental STack support
+  for source-and-destination addressing.
 - STack packet configuration and decoding are experimental; automatic ACK/retry and sequence-number behavior need hardware validation.
 - Wireless M-Bus packets are not implemented.
-- GPIO interrupt support is not implemented.
+- GPIO interrupt support is not implemented; `RadioSession` is designed to
+  use it when an optional SPIRIT1 nIRQ adapter is added.
 
 ## Status
 The library has been rewritten to be more robust and provide a simpler interface.

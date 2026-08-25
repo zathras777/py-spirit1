@@ -23,7 +23,7 @@ class RadioConfig:
     frequency_offset: int = 0
     # None preserves the divider configured in the device. Set a boolean to
     # explicitly override it during Radio.init_device().
-    reference_divider: bool|None = None
+    reference_divider: bool | None = None
     digital_divider: bool = False
 
     @property

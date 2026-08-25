@@ -7,6 +7,7 @@ import errno
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from .device import Spirit1Device
 from .irq import IRQ, SpiritIrq
@@ -20,13 +21,13 @@ class ReceivedMessage:
     """RX FIFO bytes and the packet-status snapshot reported by SPIRIT1."""
 
     payload: bytearray = field(default_factory=bytearray)
-    crc_valid: bool|None = None
-    rssi: int|None = None
-    sqi: int|None = None
-    pqi: int|None = None
-    agc_word: int|None = None
-    source_address: int|None = None
-    destination_address: int|None = None
+    crc_valid: bool | None = None
+    rssi: int | None = None
+    sqi: int | None = None
+    pqi: int | None = None
+    agc_word: int | None = None
+    source_address: int | None = None
+    destination_address: int | None = None
     control_data: bytes = b""
     crc: bytes = b""
 
@@ -44,6 +45,13 @@ class ReceivedMessage:
         self.control_data = bytes(values[3:7])
         self.source_address = values[7]
         self.destination_address = values[8]
+
+
+class ReceivedMessageSource(Protocol):
+    """A source of complete, protocol-neutral received frames."""
+
+    def receive(self) -> AsyncIterator[ReceivedMessage]:
+        """Yield captured frames."""
 
 
 class Receiver:

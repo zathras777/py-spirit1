@@ -1,7 +1,12 @@
 import asyncio
 import unittest
 
-from spirit1.basic_packet import BasicPacket, BasicPacketConfig, BasicPacketMessage
+from spirit1.basic_packet import (
+    BasicPacket,
+    BasicPacketConfig,
+    BasicPacketFilter,
+    BasicPacketMessage,
+)
 from spirit1.enums import CrcMode
 from spirit1.formatting import (
     basic_packet_to_dict,
@@ -9,6 +14,7 @@ from spirit1.formatting import (
     format_basic_packet_one_line,
     to_dict,
 )
+from spirit1.packet_config import PacketConfig
 from spirit1.receiver import ReceivedMessage
 from spirit1.registers import Spirit1Registers
 
@@ -49,6 +55,15 @@ class PacketDevice:
         return 0
 
 
+class TransmitIrq:
+    def __init__(self):
+        self.status_reads = 0
+
+    def get_status(self):
+        self.status_reads += 1
+        return 0 if self.status_reads == 1 else 1 << 2
+
+
 class RawSource:
     async def receive(self):
         yield ReceivedMessage(bytearray([0x01, 0x02]))
@@ -60,8 +75,8 @@ class BasicPacketTests(unittest.TestCase):
 
         self.assertEqual(
             repr(message),
-            "BasicPacketMessage(payload=b'', source_address=None, destination_address=None, "
-            "control_data=b'', crc=None, raw=None)",
+            "BasicPacketMessage(payload=b'', destination_address=None, control_data=b'', "
+            "crc=None, raw=None)",
         )
         self.assertIn("Payload: \n", format_basic_packet(message))
         self.assertEqual(format_basic_packet_one_line(message), "")
@@ -69,16 +84,14 @@ class BasicPacketTests(unittest.TestCase):
     def test_packet_dictionary_is_json_friendly(self):
         message = BasicPacketMessage(
             payload=b"\x01\x02",
-            source_address=0x24,
             destination_address=0x42,
-            control_data=b"\xA0",
+            control_data=b"\xa0",
             crc=b"\x10",
         )
 
         self.assertEqual(
             basic_packet_to_dict(message),
             {
-                "source_address": 0x24,
                 "destination_address": 0x42,
                 "control_data": [0xA0],
                 "payload": [0x01, 0x02],
@@ -93,18 +106,22 @@ class BasicPacketTests(unittest.TestCase):
         self.assertEqual(to_dict(message)["payload"], [0x01, 0x02])
 
     def test_config_reports_invalid_values_without_device_access(self):
-        config = BasicPacketConfig(preamble_length=0, sync_words=(), control_length=5)
+        config = BasicPacketConfig(
+            packet=PacketConfig(preamble_length=0, sync_words=()), control_length=5
+        )
 
         self.assertEqual(len(config.validate()), 3)
 
     def test_apply_writes_the_configured_packet_registers(self):
         device = PacketDevice()
         config = BasicPacketConfig(
-            preamble_length=5,
-            sync_words=(0x5A, 0x47),
+            packet=PacketConfig(
+                preamble_length=5,
+                sync_words=(0x5A, 0x47),
+                crc_mode=CrcMode.CRC_MODE_1021,
+            ),
             control_length=2,
             address_field=True,
-            crc_mode=CrcMode.CRC_MODE_1021,
         )
 
         self.assertTrue(BasicPacket(device, config).apply())
@@ -112,12 +129,64 @@ class BasicPacketTests(unittest.TestCase):
         self.assertEqual(device.writes[-2][2], (0x0A, 0x0F, 0x2B, 0x60))
         self.assertEqual(device.writes[-1][2], (0x47, 0x5A))
 
+    def test_apply_disables_automatic_filtering_by_default(self):
+        device = PacketDevice()
+
+        self.assertTrue(BasicPacket(device, BasicPacketConfig()).apply())
+
+        self.assertIn(
+            ("write", Spirit1Registers.PCKT_FLT_OPTIONS, (0x00,)), device.writes
+        )
+        self.assertIn(("bit", (Spirit1Registers.PROTOCOL_1, 0, False)), device.writes)
+
+    def test_apply_programs_enabled_crc_and_destination_filtering(self):
+        device = PacketDevice()
+        config = BasicPacketConfig(
+            packet=PacketConfig(crc_mode=CrcMode.CRC_MODE_1021),
+            address_field=True,
+            packet_filter=BasicPacketFilter(enabled=True, destination=0x42),
+        )
+
+        self.assertTrue(BasicPacket(device, config).apply())
+
+        self.assertIn(
+            ("write", Spirit1Registers.PCKT_FLT_GOALS_0, (0x42,)), device.writes
+        )
+        self.assertIn(
+            ("write", Spirit1Registers.PCKT_FLT_OPTIONS, (0x09,)), device.writes
+        )
+        self.assertIn(("bit", (Spirit1Registers.PROTOCOL_1, 0, True)), device.writes)
+
+    def test_apply_programs_exact_control_filtering(self):
+        device = PacketDevice()
+        config = BasicPacketConfig(
+            control_length=2,
+            packet_filter=BasicPacketFilter(
+                enabled=True, crc=False, control=b"\xa1\xb2"
+            ),
+        )
+
+        self.assertTrue(BasicPacket(device, config).apply())
+
+        self.assertIn(("write", 0x44, (0xFF, 0xFF)), device.writes)
+        self.assertIn(("write", 0x48, (0xA1, 0xB2)), device.writes)
+        self.assertIn(
+            ("write", Spirit1Registers.PCKT_FLT_OPTIONS, (0x20,)), device.writes
+        )
+
+    def test_filter_configuration_is_validated_against_packet_fields(self):
+        config = BasicPacketConfig(
+            packet_filter=BasicPacketFilter(enabled=True, destination=0x42)
+        )
+
+        self.assertFalse(BasicPacket(PacketDevice(), config).apply())
+
     def test_decode_returns_a_basic_packet_message_with_raw_metadata(self):
         device = PacketDevice()
         config = BasicPacketConfig(
             address_field=True,
             control_length=2,
-            crc_mode=CrcMode.CRC_MODE_1021,
+            packet=PacketConfig(crc_mode=CrcMode.CRC_MODE_1021),
         )
         raw = ReceivedMessage(
             bytearray([0x10, 0x20]),
@@ -128,16 +197,15 @@ class BasicPacketTests(unittest.TestCase):
             agc_word=3,
             source_address=0x24,
             destination_address=0x42,
-            control_data=b"\x00\x00\xA1\xB2",
+            control_data=b"\x00\x00\xa1\xb2",
             crc=b"\x34\x12\x00",
         )
 
         message = BasicPacket(device, config).decode(raw)
 
         self.assertEqual(message.payload, b"\x10\x20")
-        self.assertEqual(message.source_address, 0x24)
         self.assertEqual(message.destination_address, 0x42)
-        self.assertEqual(message.control_data, b"\xA1\xB2")
+        self.assertEqual(message.control_data, b"\xa1\xb2")
         self.assertEqual(message.crc, b"\x34\x12")
         self.assertTrue(message.crc_valid)
         self.assertIs(message.raw, raw)
@@ -153,16 +221,37 @@ class BasicPacketTests(unittest.TestCase):
 
     def test_transmit_sets_total_packet_length_for_variable_packets(self):
         device = PacketDevice()
-        packet = BasicPacket(device, BasicPacketConfig(address_field=True, control_length=4))
+        packet = BasicPacket(
+            device, BasicPacketConfig(address_field=True, control_length=4)
+        )
 
-        self.assertTrue(packet.transmit(BasicPacketMessage(
-            payload=b"\x04",
-            destination_address=0x00,
-            source_address=0x00,
-            control_data=b"\xC6\x01\x00\x00",
-        )))
+        self.assertTrue(
+            packet.transmit(
+                BasicPacketMessage(
+                    payload=b"\x04",
+                    destination_address=0x00,
+                    control_data=b"\xc6\x01\x00\x00",
+                )
+            )
+        )
 
         self.assertIn(
-            ("write", Spirit1Registers.PKTLEN_1, (0x00, 0x07)),
+            ("write", Spirit1Registers.PKTLEN_1, (0x00, 0x06)),
             device.writes,
         )
+        self.assertIn(
+            ("write", Spirit1Registers.PCKT_FLT_GOALS_3, (0x00,)),
+            device.writes,
+        )
+        self.assertNotIn(
+            ("write", Spirit1Registers.PCKT_FLT_GOALS_0, (0x00,)),
+            device.writes,
+        )
+
+    def test_transmit_can_wait_for_the_tx_data_sent_irq(self):
+        device = PacketDevice()
+        irq = TransmitIrq()
+        packet = BasicPacket(device, BasicPacketConfig())
+
+        self.assertTrue(packet.transmit(BasicPacketMessage(payload=b"test"), irq=irq))
+        self.assertEqual(irq.status_reads, 2)

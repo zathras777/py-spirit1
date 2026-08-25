@@ -55,7 +55,7 @@ class IRQConfig:
 class IRQ:
     """Applies :class:`IRQConfig` and reads interrupt status."""
 
-    def __init__(self, spirit: Spirit1Device, config: IRQConfig|None = None):
+    def __init__(self, spirit: Spirit1Device, config: IRQConfig | None = None):
         self.spirit: Spirit1Device = spirit
         self.config: IRQConfig = config or IRQConfig()
 

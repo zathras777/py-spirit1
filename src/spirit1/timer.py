@@ -44,7 +44,11 @@ class Timer:
             | (int(self.config.stop_on_pqi) << 5)
         )
         self.spirit.update_register(Spirit1Registers.PROTOCOL_2, 0x1F, stop_conditions)
-        self.spirit.set_register_bit(Spirit1Registers.PKTFLT_OPTS, 7, self.config.stop_conditions_or)
+        self.spirit.set_register_bit(
+            Spirit1Registers.PCKT_FLT_OPTIONS,
+            7,
+            self.config.stop_conditions_or,
+        )
         self.spirit.write_registers(
             Spirit1Registers.TIMERS_5,
             self.config.timeout_prescaler,
@@ -65,9 +69,9 @@ class Timer:
             return 0xFF, 0xFF
         prescaler = int(n / 0xFF) + 2
         counter = n / prescaler
-        if counter <= 0xFE and abs(((counter + 1) * prescaler) / rco_frequency - milliseconds) < abs(
-            (counter * prescaler) / rco_frequency - milliseconds
-        ):
+        if counter <= 0xFE and abs(
+            ((counter + 1) * prescaler) / rco_frequency - milliseconds
+        ) < abs((counter * prescaler) / rco_frequency - milliseconds):
             counter += 1
         return max(1, int(counter) - 1), prescaler - 1
 
@@ -86,8 +90,8 @@ class Timer:
             return 0xFF, 0xFF
         prescaler = int(n / 0xFF) + 2
         counter = n / prescaler
-        if counter <= 0xFE and abs((counter + 1) * prescaler * 1_210_000 / xtal - milliseconds) < abs(
-            counter * prescaler * 1_210_000 / xtal - milliseconds
-        ):
+        if counter <= 0xFE and abs(
+            (counter + 1) * prescaler * 1_210_000 / xtal - milliseconds
+        ) < abs(counter * prescaler * 1_210_000 / xtal - milliseconds):
             counter += 1
         return max(1, int(counter) - 1), prescaler - 1

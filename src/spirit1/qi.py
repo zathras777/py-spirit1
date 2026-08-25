@@ -27,7 +27,7 @@ class QIConfig:
 class QI:
     """Applies :class:`QIConfig` and reads received signal-quality values."""
 
-    def __init__(self, spirit: Spirit1Device, config: QIConfig|None = None):
+    def __init__(self, spirit: Spirit1Device, config: QIConfig | None = None):
         self.spirit: Spirit1Device = spirit
         self.config: QIConfig = config or QIConfig()
 

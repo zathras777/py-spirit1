@@ -1,7 +1,7 @@
 import unittest
 from collections.abc import Sequence
 
-from spirit1 import Spirit1Device
+from spirit1 import Spirit1CommunicationError, Spirit1Device
 from spirit1.enums import Spirit1Commands, Spirit1State
 from spirit1.status import Spirit1Status
 
@@ -28,6 +28,31 @@ class FakeShutdownPin:
         self.values.append(value)
 
 
+class ReadBackSpi(FakeSpi):
+    def __init__(self):
+        super().__init__()
+        self.registers = {}
+
+    def xfer2(self, values: Sequence[int]) -> list[int]:
+        self.transfers.append(tuple(values))
+        if values[0] == 0x00:
+            for offset, value in enumerate(values[2:]):
+                self.registers[values[1] + offset] = value
+            return [0x00, 0x07] + [0x00] * (len(values) - 2)
+        if values[0] == 0x01 and values[1] != 0xC0:
+            return [0x00, 0x07] + [
+                self.registers.get(values[1] + offset, 0)
+                for offset in range(len(values) - 2)
+            ]
+        return [0x00, 0x07] + [0x00] * (len(values) - 2)
+
+
+class InvalidStatusSpi(FakeSpi):
+    def xfer2(self, values: Sequence[int]) -> list[int]:
+        self.transfers.append(tuple(values))
+        return [0x00] * len(values)
+
+
 class Spirit1DeviceTests(unittest.TestCase):
     def test_device_accepts_an_spi_compatible_transport(self):
         spi = FakeSpi()
@@ -45,6 +70,28 @@ class Spirit1DeviceTests(unittest.TestCase):
         device.read_register_block(0xD2, 2)
 
         self.assertEqual(spi.transfers[-1], (0x01, 0xD2, 0x00, 0x00))
+
+    def test_get_mc_state_reads_the_state_machine_register(self):
+        spi = ReadBackSpi()
+        spi.registers[0xC1] = (Spirit1State.RX << 1) | 0x01
+        device = Spirit1Device(spi)
+
+        self.assertEqual(device.get_mc_state(), Spirit1State.RX)
+        self.assertEqual(device.status.state, Spirit1State.RX)
+        self.assertTrue(device.status.xo_on)
+        self.assertEqual(spi.transfers[-1], (0x01, 0xC1, 0x00))
+
+    def test_verified_write_reads_back_a_configuration_block(self):
+        device = Spirit1Device(ReadBackSpi())
+
+        self.assertTrue(device.write_registers_verified(0x10, 0x12, 0x34))
+
+    def test_invalid_status_raises_for_a_write_and_fails_communication_check(self):
+        device = Spirit1Device(InvalidStatusSpi())
+
+        self.assertFalse(device.check_communication())
+        with self.assertRaises(Spirit1CommunicationError):
+            device.write_registers(0x10, 0x12)
 
     def test_state_transition_resets_lockwon_before_retrying(self):
         device = object.__new__(Spirit1Device)

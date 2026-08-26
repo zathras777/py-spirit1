@@ -120,7 +120,7 @@ class BasicPacket:
         framing = self.config.packet
         packet_control = [
             (int(self.config.address_field) << 3) | self.config.control_length,
-            (framing.fixed_packet_length.bit_length() - 1) & 0x0F,
+            framing.length_width - 1,
             (framing.preamble_length << 3)
             | ((framing.sync_length - 1) << 1)
             | int(not framing.fixed_length),
@@ -132,6 +132,8 @@ class BasicPacket:
         self.spirit.write_registers(
             Spirit1Registers.SYNC_4, *reversed(framing.sync_words)
         )
+        if framing.fixed_length:
+            self._set_payload_length(framing.fixed_packet_length)
         return True
 
     def _apply_packet_filter(self) -> None:
@@ -203,6 +205,13 @@ class BasicPacket:
         """
         if timeout <= 0:
             raise ValueError("Timeout must be greater than zero")
+        if (
+            self.config.packet.fixed_length
+            and len(message.payload) != self.config.packet.fixed_packet_length
+        ):
+            raise ValueError(
+                "Fixed-length Basic packets must match fixed_packet_length"
+            )
         if self.config.address_field:
             if message.destination_address is None:
                 raise ValueError(
@@ -269,6 +278,13 @@ class BasicPacket:
         )
         if not 0 <= total_length <= 0xFFFF:
             raise ValueError("Payload plus packet overhead must fit in 65535 bytes")
+        if (
+            not self.config.packet.fixed_length
+            and total_length >= 1 << self.config.packet.length_width
+        ):
+            raise ValueError(
+                "Packet length does not fit in the configured length_width"
+            )
         self.spirit.write_registers(
             Spirit1Registers.PKTLEN_1,
             (total_length >> 8) & 0xFF,

@@ -19,7 +19,6 @@ from typing import cast
 from spirit1 import (
     BasicPacket,
     BasicPacketConfig,
-    BasicPacketFilter,
     BasicPacketMessage,
     PacketConfig,
     PacketSession,
@@ -33,19 +32,24 @@ from spirit1.qi import QI, QIConfig
 from spirit1.timer import Timer, TimerConfig
 
 
-def packet_config(local_address: int) -> BasicPacketConfig:
+def packet_config() -> BasicPacketConfig:
     """Return the shared on-air packet settings for both peers."""
     return BasicPacketConfig(
         packet=PacketConfig(
             preamble_length=5,
             sync_words=(0x5A, 0x47, 0x52, 0x50),
-            fixed_packet_length=32,
+            # Variable-length packets use a 7-bit on-air length field.
+            # This must agree at both ends of the link.
+            length_width=7,
             crc_mode=CrcMode.CRC_MODE_864CBF,
             fec=True,
             data_whitening=True,
         ),
         address_field=True,
-        packet_filter=BasicPacketFilter(enabled=True, destination=local_address),
+        control_length=4,
+        # ``receive_for_address`` performs the destination check below. Keep
+        # hardware filtering off so this example also exposes incorrectly
+        # addressed packets while diagnosing a link.
     )
 
 
@@ -107,7 +111,7 @@ async def run(args: argparse.Namespace) -> None:
         if not radio.init_device():
             raise RuntimeError("Unable to initialise the radio")
 
-        packet = BasicPacket(spirit, packet_config(local_address))
+        packet = BasicPacket(spirit, packet_config())
         if not packet.apply():
             raise RuntimeError("Unable to apply Basic-packet configuration")
         irq = IRQ(
@@ -137,11 +141,17 @@ async def run(args: argparse.Namespace) -> None:
         session = PacketSession(packet, irq)
         session.set_persistent_rx(True)
         try:
+            # Put the radio into RX before either peer begins its exchange.
+            await session.start()
             if role == "ping":
                 for sequence in range(count):
                     payload = f"ping {sequence}".encode()
                     if not await session.transmit(
-                        BasicPacketMessage(payload, destination_address=peer_address)
+                        BasicPacketMessage(
+                            payload,
+                            destination_address=peer_address,
+                            control_data=b"\x00\x01\x02\x03",
+                        )
                     ):
                         raise RuntimeError("Unable to transmit ping")
                     reply = await receive_for_address(session, local_address, timeout)
@@ -151,9 +161,20 @@ async def run(args: argparse.Namespace) -> None:
                     ping = await receive_for_address(session, local_address, timeout)
                     print(f"received {ping.payload!r}")
                     if not await session.transmit(
-                        BasicPacketMessage(b"pong", destination_address=peer_address)
+                        BasicPacketMessage(
+                            b"pong",
+                            destination_address=peer_address,
+                            control_data=b"\x00\x01\x02\x03",
+                        )
                     ):
                         raise RuntimeError("Unable to transmit pong")
+        except TimeoutError:
+            receiver_error = session.receiver_error
+            if receiver_error is not None:
+                raise RuntimeError(
+                    "The background receiver stopped unexpectedly"
+                ) from receiver_error
+            raise
         finally:
             await session.close()
     finally:

@@ -82,6 +82,22 @@ class RadioSessionTests(unittest.TestCase):
         self.assertEqual(calls[0][3], 1)
         self.assertTrue(running_again)
 
+    def test_transmit_starts_receiver_when_it_was_not_already_running(self):
+        async def run():
+            receiver = SessionReceiver()
+            packet = SessionPacket(receiver)
+            session = RadioSession(None, object(), receiver=receiver)
+            self.assertTrue(
+                await session.transmit(packet, BasicPacketMessage(b""), timeout=0.2)
+            )
+            running = receiver.should_run
+            await session.close()
+            return packet.calls, running
+
+        calls, running = asyncio.run(run())
+        self.assertEqual(calls[0][3], 0)
+        self.assertTrue(running)
+
     def test_packet_session_binds_decode_and_transmit_to_one_packet_type(self):
         async def run():
             receiver = SessionReceiver()

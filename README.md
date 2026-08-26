@@ -177,6 +177,12 @@ SPIRIT1 hardware packet formats: preamble, sync words, length mode, CRC, FEC,
 and whitening. `BasicPacketConfig` and `StackPacketConfig` compose a
 `PacketConfig` and add only their format-specific fields.
 
+For variable-length packets (`fixed_length=False`), set `length_width` to the
+number of bits in the on-air length field; every peer must use the same value.
+`fixed_packet_length` is used only with `fixed_length=True` and is the payload
+length in bytes (format-specific address and control fields are added by the
+packet implementation).
+
 ## Background
 
 While trying to figure out the RF communication protocol for a small remote I discovered that it used the Spirit1 RF chip. To delve further into the protocol and to simplify collection while also permitting me to have transmit ability to replace the remote entirely, I got an X-NUCLEO-IDS01A4 development board.

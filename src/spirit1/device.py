@@ -55,9 +55,19 @@ class Spirit1Device:
             if callable(close_sdn):
                 _ = close_sdn()
 
-    def is_shutdown(self) -> bool | None:
+    def get_sdn_value(self) -> bool | None:
+        """Return the configured SDN output value, or ``None`` when unavailable.
+
+        ``True`` means the driver is asserting active-high SDN (shutdown);
+        ``False`` means it is commanding normal operation. This reflects the
+        GPIO adapter's value, not an independent voltage measurement at the
+        SPIRIT1 board pin.
+        """
+        return self._sdn.get_value() if self._sdn is not None else None
+
+    def is_shutdown(self) -> bool:
         """Return whether the optional active-high SDN pin is asserted."""
-        return self._sdn is not None and self._sdn.get_value()
+        return self.get_sdn_value() is True
 
     def shutdown(self) -> None:
         """Assert SDN, fully powering down SPIRIT1 and losing configuration."""

@@ -107,10 +107,11 @@ class BasicPacketTests(unittest.TestCase):
 
     def test_config_reports_invalid_values_without_device_access(self):
         config = BasicPacketConfig(
-            packet=PacketConfig(preamble_length=0, sync_words=()), control_length=5
+            packet=PacketConfig(preamble_length=0, sync_words=(), length_width=0),
+            control_length=5,
         )
 
-        self.assertEqual(len(config.validate()), 3)
+        self.assertEqual(len(config.validate()), 4)
 
     def test_apply_writes_the_configured_packet_registers(self):
         device = PacketDevice()
@@ -128,6 +129,44 @@ class BasicPacketTests(unittest.TestCase):
 
         self.assertEqual(device.writes[-2][2], (0x0A, 0x0F, 0x2B, 0x60))
         self.assertEqual(device.writes[-1][2], (0x47, 0x5A))
+
+    def test_apply_uses_length_width_for_variable_packets(self):
+        device = PacketDevice()
+        config = BasicPacketConfig(
+            packet=PacketConfig(length_width=7, fixed_packet_length=100)
+        )
+
+        self.assertTrue(BasicPacket(device, config).apply())
+
+        self.assertIn(
+            ("write", Spirit1Registers.PKTCTRL_4, (0x00, 0x06, 0x09, 0x00)),
+            device.writes,
+        )
+        self.assertNotIn(
+            ("write", Spirit1Registers.PKTLEN_1, (0x00, 0x64)), device.writes
+        )
+
+    def test_fixed_packet_length_is_payload_length(self):
+        device = PacketDevice()
+        packet = BasicPacket(
+            device,
+            BasicPacketConfig(
+                packet=PacketConfig(fixed_length=True, fixed_packet_length=3),
+                address_field=True,
+                control_length=2,
+            ),
+        )
+
+        self.assertTrue(packet.apply())
+        self.assertIn(("write", Spirit1Registers.PKTLEN_1, (0x00, 0x06)), device.writes)
+        with self.assertRaisesRegex(ValueError, "must match fixed_packet_length"):
+            packet.transmit(
+                BasicPacketMessage(
+                    b"too long",
+                    destination_address=0x42,
+                    control_data=b"\x00\x00",
+                )
+            )
 
     def test_apply_disables_automatic_filtering_by_default(self):
         device = PacketDevice()

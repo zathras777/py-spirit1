@@ -27,6 +27,13 @@ logging.basicConfig(
 async def main():
     packet_count = int(sys.argv[1]) if len(sys.argv) > 1 else 30
     spirit = open_spidev(bus=0, device=0, speed_hz=250_000, sdn=4)
+
+    sdn_value = spirit.get_sdn_value()
+    print(f"SDN: {'high (shutdown)' if sdn_value else 'low (operating)'}")
+
+    if sdn_value is True:
+        raise RuntimeError("SPIRIT1 SDN is high; refusing to continue")
+
     try:
         if not spirit.reset():
             raise RuntimeError("Unable to reset SPIRIT1")
@@ -48,7 +55,7 @@ async def main():
                 packet=PacketConfig(
                     preamble_length=5,
                     sync_words=(0x5A, 0x47, 0x52, 0x50),
-                    fixed_packet_length=100,
+                    length_width=7,
                     crc_mode=CrcMode.CRC_MODE_864CBF,
                     fec=True,
                     data_whitening=True,

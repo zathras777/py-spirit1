@@ -82,7 +82,7 @@ def main() -> None:
                 packet=PacketConfig(
                     preamble_length=5,
                     sync_words=(0x5A, 0x47, 0x52, 0x50),
-                    fixed_packet_length=100,
+                    length_width=7,
                     crc_mode=CrcMode.CRC_MODE_864CBF,
                     fec=True,
                     data_whitening=True,

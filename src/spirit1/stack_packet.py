@@ -34,7 +34,6 @@ class StackPacketConfig:
     """
 
     packet: PacketConfig = field(default_factory=PacketConfig)
-    length_width: int = 16
     control_length: int = 0
     max_retransmissions: int = 0
     sequence_number: int = 0
@@ -43,8 +42,6 @@ class StackPacketConfig:
 
     def validate(self) -> list[str]:
         errors = self.packet.validate()
-        if not 1 <= self.length_width <= 16:
-            errors.append("Length width must be between 1 and 16 bits")
         if not 0 <= self.control_length <= 4:
             errors.append("Control length must be between 0 and 4 bytes")
         if not 0 <= self.max_retransmissions <= 15:
@@ -103,7 +100,7 @@ class StackPacket:
         _ = self.spirit.write_registers(
             Spirit1Registers.PKTCTRL_4,
             0x10 | self.config.control_length,  # ADDRESS_LEN = 2 for STack.
-            0xC0 | (self.config.length_width - 1),  # PCKT_FRMT = STack.
+            0xC0 | (framing.length_width - 1),  # PCKT_FRMT = STack.
             (framing.preamble_length << 3)
             | ((framing.sync_length - 1) << 1)
             | int(not framing.fixed_length),
@@ -179,6 +176,13 @@ class StackPacket:
         """
         if timeout <= 0:
             raise ValueError("Timeout must be greater than zero")
+        if (
+            self.config.packet.fixed_length
+            and len(message.payload) != self.config.packet.fixed_packet_length
+        ):
+            raise ValueError(
+                "Fixed-length STack packets must match fixed_packet_length"
+            )
         if message.source_address is None or message.destination_address is None:
             raise ValueError("STack packets require source and destination addresses")
 
@@ -238,6 +242,13 @@ class StackPacket:
         total_length = payload_length + self.config.control_length + 2
         if not 0 <= total_length <= 0xFFFF:
             raise ValueError("Payload plus packet overhead must fit in 65535 bytes")
+        if (
+            not self.config.packet.fixed_length
+            and total_length >= 1 << self.config.packet.length_width
+        ):
+            raise ValueError(
+                "Packet length does not fit in the configured length_width"
+            )
         _ = self.spirit.write_registers(
             Spirit1Registers.PKTLEN_1,
             (total_length >> 8) & 0xFF,

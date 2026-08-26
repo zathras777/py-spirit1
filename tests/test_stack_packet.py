@@ -65,9 +65,9 @@ class StackPacketTests(unittest.TestCase):
                 packet=PacketConfig(
                     preamble_length=5,
                     sync_words=(0x5A, 0x47),
+                    length_width=8,
                     crc_mode=CrcMode.CRC_MODE_1021,
                 ),
-                length_width=8,
                 control_length=2,
                 no_ack=True,
             ),

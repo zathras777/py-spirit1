@@ -97,6 +97,9 @@ class RadioSession:
         async with self._state_lock:
             self._ensure_open()
             self._start_receiver()
+            # Let the receiver perform its synchronous FIFO flush and RX
+            # command before callers send a packet which expects a reply.
+            await asyncio.sleep(0)
 
     async def close(self) -> None:
         """Stop RX and permanently close this session.
@@ -188,8 +191,13 @@ class RadioSession:
                 # the event-loop thread, so no receiver SPI access can race it.
                 return await self._transmit(transmit, message, timeout)
             finally:
-                if receive_was_running and not self._closed:
+                if not self._closed:
+                    # A session is a half-duplex RX/TX owner.  Ensure RX is
+                    # live even when this was its first operation, rather
+                    # than leaving a caller to race a reply against a later
+                    # call to receive().
                     self._start_receiver()
+                    await asyncio.sleep(0)
 
     async def _transmit(
         self,
@@ -294,6 +302,11 @@ class PacketSession(Generic[MessageT]):
     def dropped_frames(self) -> int:
         """Number of raw frames dropped because the queue was full."""
         return self.raw_session.dropped_frames
+
+    @property
+    def receiver_error(self) -> BaseException | None:
+        """Unexpected error which stopped the background raw receiver, if any."""
+        return self.raw_session.receiver_error
 
     def set_persistent_rx(self, enabled: bool) -> None:
         """Configure persistent RX before starting the session."""

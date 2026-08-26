@@ -123,9 +123,11 @@ class Spirit1DeviceTests(unittest.TestCase):
         device = Spirit1Device(spi, sdn=sdn)
 
         self.assertEqual(spi.transfers, [])
+        self.assertTrue(device.get_sdn_value())
         self.assertTrue(device.is_shutdown())
         self.assertFalse(device.check_communication())
         self.assertTrue(device.wake(startup_delay=0))
+        self.assertFalse(device.get_sdn_value())
         self.assertFalse(device.is_shutdown())
         self.assertEqual(sdn.values, [False])
         self.assertTrue(spi.transfers)
@@ -141,5 +143,6 @@ class Spirit1DeviceTests(unittest.TestCase):
     def test_sdn_operations_require_a_configured_shutdown_pin(self):
         device = Spirit1Device(FakeSpi())
 
+        self.assertIsNone(device.get_sdn_value())
         with self.assertRaises(RuntimeError):
             device.shutdown()

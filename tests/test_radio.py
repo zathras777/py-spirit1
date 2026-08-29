@@ -1,8 +1,8 @@
 import unittest
 
-from spirit1.enums import CarrierSenseMode
+from spirit1.enums import CarrierSenseMode, Spirit1ModulationType
 from spirit1.radio import Radio
-from spirit1.radio_config import RadioConfig
+from spirit1.radio_config import ModulationConfig, RadioConfig
 from spirit1.registers import Spirit1Registers
 
 
@@ -97,7 +97,83 @@ class RssiDevice:
         self.registers[register] = (self.registers[register] & mask) | value
 
 
+class ModulationDevice:
+    def __init__(self):
+        self.registers = {
+            Spirit1Registers.MOD0: 0x96,
+            Spirit1Registers.MOD1: 0x00,
+        }
+
+    def read_register(self, register):
+        return self.registers[register]
+
+    def read_register_block(self, register, count):
+        return bytearray(self.registers[register + offset] for offset in range(count))
+
+    def write_registers(self, register, *values):
+        for offset, value in enumerate(values):
+            self.registers[register + offset] = value
+
+    def update_register(self, register, mask, value):
+        self.registers[register] = (self.registers[register] & mask) | value
+
+
 class RadioTests(unittest.TestCase):
+    def test_modulation_config_can_be_read_and_applied(self):
+        device = ModulationDevice()
+        radio = Radio(device, RadioConfig(xtal_frequency=26_000_000))
+
+        self.assertEqual(
+            radio.get_modulation_config(),
+            ModulationConfig(
+                Spirit1ModulationType.GFSK,
+                datarate_exponent=6,
+                datarate_mantissa=0,
+                cw=True,
+            ),
+        )
+        radio.set_modulation_config(
+            ModulationConfig(
+                Spirit1ModulationType.MSK,
+                datarate_exponent=3,
+                datarate_mantissa=0x7F,
+                cw=True,
+                bt_sel=True,
+            )
+        )
+
+        self.assertEqual(device.registers[Spirit1Registers.MOD0], 0xF3)
+        self.assertEqual(device.registers[Spirit1Registers.MOD1], 0x7F)
+        self.assertEqual(radio.modulation_type, Spirit1ModulationType.MSK)
+
+    def test_set_datarate_updates_both_modulation_registers(self):
+        device = ModulationDevice()
+        radio = Radio(device, RadioConfig(xtal_frequency=26_000_000))
+
+        actual_rate = radio.set_datarate(50_000)
+
+        self.assertLess(abs(actual_rate - 50_000), 100)
+        self.assertEqual(radio.datarate, 50_000)
+        self.assertEqual(
+            radio.config.modulation_config,
+            radio.get_modulation_config(),
+        )
+
+    def test_exact_modulation_config_selects_exact_datarate_mode(self):
+        device = ModulationDevice()
+        radio = Radio(device, RadioConfig(xtal_frequency=26_000_000))
+        config = ModulationConfig(
+            modulation_type=Spirit1ModulationType.FSK,
+            datarate_exponent=3,
+            datarate_mantissa=0x83,
+        )
+
+        actual_rate = radio.set_modulation_config(config)
+
+        self.assertEqual(radio.datarate, None)
+        self.assertEqual(radio.config.modulation_config, config)
+        self.assertEqual(actual_rate, radio.get_datarate())
+
     def test_get_agc_uses_the_public_device_register_method(self):
         device = RegisterDevice()
         radio = Radio(device)
@@ -141,7 +217,7 @@ class RadioTests(unittest.TestCase):
         radio.write_datarate_me = lambda: calls.append("datarate")
         radio.write_frequency_deviation_me = lambda: calls.append("deviation")
         radio.write_channel_bandwidth_me = lambda: calls.append("bandwidth")
-        radio.write_modulation = lambda: calls.append("modulation")
+        radio.write_modulation_type = lambda: calls.append("modulation")
         radio.write_frequency_base = lambda: False
 
         self.assertFalse(radio.init_device())

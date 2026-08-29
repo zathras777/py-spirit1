@@ -77,3 +77,26 @@ class ReceiverTests(unittest.TestCase):
         self.assertEqual(messages[0].destination_address, 0x42)
         self.assertEqual(messages[0].control_data, b"\x01\x02\x03\x04")
         self.assertEqual(messages[0].crc, b"\x10\x20\x30")
+
+    def test_persistent_rx_restarts_after_a_timeout(self):
+        async def receive_one():
+            device = ReceiverDevice()
+            receiver = Receiver(
+                device,
+                ReceiverIrq(),
+                poll_interval=0,
+                ignore_invalid_crc=False,
+            )
+            receiver.persistent_rx = True
+            receiver.irq.statuses = [
+                SpiritIrq.RX_TIMEOUT.value,
+                SpiritIrq.RX_DATA_READY.value,
+            ]
+            stream = receiver.receive()
+            message = await stream.__anext__()
+            await stream.aclose()
+            return message, device.aborts
+
+        message, aborts = asyncio.run(receive_one())
+        self.assertEqual(message.payload, bytearray([0x12, 0x34]))
+        self.assertGreaterEqual(aborts, 1)

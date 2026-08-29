@@ -73,6 +73,7 @@ class RadioSession:
         )
         self._state_lock: asyncio.Lock = asyncio.Lock()
         self._receiver_task: asyncio.Task[None] | None = None
+        self._paused: bool = False
         self._closed: bool = False
         self._closed_event: asyncio.Event = asyncio.Event()
         self.dropped_frames: int = 0
@@ -82,6 +83,11 @@ class RadioSession:
     def pending_frames(self) -> int:
         """Number of complete raw frames waiting for the application."""
         return self._frames.qsize()
+
+    @property
+    def is_paused(self) -> bool:
+        """Whether reception has been deliberately paused by the application."""
+        return self._paused
 
     def set_persistent_rx(self, enabled: bool) -> None:
         """Configure whether SPIRIT1 automatically remains in RX after a frame.
@@ -96,9 +102,28 @@ class RadioSession:
         """Start the background receiver if it is not already running."""
         async with self._state_lock:
             self._ensure_open()
+            if self._paused:
+                return
             self._start_receiver()
             # Let the receiver perform its synchronous FIFO flush and RX
             # command before callers send a packet which expects a reply.
+            await asyncio.sleep(0)
+
+    async def pause(self) -> None:
+        """Pause reception while retaining queued frames and configuration."""
+        async with self._state_lock:
+            self._ensure_open()
+            self._paused = True
+            await self._pause_receiver()
+
+    async def resume(self) -> None:
+        """Resume a paused receiver using its existing radio configuration."""
+        async with self._state_lock:
+            self._ensure_open()
+            if not self._paused:
+                return
+            self._paused = False
+            self._start_receiver()
             await asyncio.sleep(0)
 
     async def close(self) -> None:
@@ -111,6 +136,7 @@ class RadioSession:
             if self._closed:
                 return
             self._closed = True
+            self._paused = True
             self._closed_event.set()
             await self._pause_receiver()
 
@@ -182,8 +208,7 @@ class RadioSession:
         """
         async with self._state_lock:
             self._ensure_open()
-            receive_was_running = self._receiver_task is not None
-            if receive_was_running:
+            if self._receiver_task is not None:
                 await self._pause_receiver()
             try:
                 # Packet transmitters are synchronous for compatibility with
@@ -191,7 +216,7 @@ class RadioSession:
                 # the event-loop thread, so no receiver SPI access can race it.
                 return await self._transmit(transmit, message, timeout)
             finally:
-                if not self._closed:
+                if not self._closed and not self._paused:
                     # A session is a half-duplex RX/TX owner.  Ensure RX is
                     # live even when this was its first operation, rather
                     # than leaving a caller to race a reply against a later
@@ -308,6 +333,11 @@ class PacketSession(Generic[MessageT]):
         """Unexpected error which stopped the background raw receiver, if any."""
         return self.raw_session.receiver_error
 
+    @property
+    def is_paused(self) -> bool:
+        """Whether the underlying raw receiver is deliberately paused."""
+        return self.raw_session.is_paused
+
     def set_persistent_rx(self, enabled: bool) -> None:
         """Configure persistent RX before starting the session."""
         self.raw_session.set_persistent_rx(enabled)
@@ -315,6 +345,14 @@ class PacketSession(Generic[MessageT]):
     async def start(self) -> None:
         """Start receiving decoded messages."""
         await self.raw_session.start()
+
+    async def pause(self) -> None:
+        """Pause the underlying raw receiver."""
+        await self.raw_session.pause()
+
+    async def resume(self) -> None:
+        """Resume the underlying raw receiver."""
+        await self.raw_session.resume()
 
     async def close(self) -> None:
         """Stop the underlying radio session."""

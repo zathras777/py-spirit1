@@ -15,6 +15,7 @@ from spirit1.formatting import (
     to_dict,
 )
 from spirit1.packet_config import PacketConfig
+from spirit1.raw_basic_packet import RawBasicPacket
 from spirit1.receiver import ReceivedMessage
 from spirit1.registers import Spirit1Registers
 
@@ -178,6 +179,37 @@ class BasicPacketTests(unittest.TestCase):
         )
         self.assertIn(("bit", (Spirit1Registers.PROTOCOL_1, 0, False)), device.writes)
 
+    def test_raw_basic_packet_preserves_basic_header_bytes_in_payload(self):
+        device = PacketDevice()
+        packet = RawBasicPacket(
+            device,
+            PacketConfig(
+                preamble_length=5,
+                sync_words=(0x5A, 0x47, 0x52, 0x50),
+                length_width=7,
+            ),
+        )
+
+        self.assertTrue(packet.apply())
+        self.assertIn(
+            ("write", Spirit1Registers.PKTCTRL_4, (0x00, 0x06, 0x2F, 0x00)),
+            device.writes,
+        )
+        self.assertFalse(hasattr(packet, "transmit"))
+
+    def test_raw_basic_packet_yields_received_messages_unchanged(self):
+        packet = RawBasicPacket(spirit=None)
+        message = ReceivedMessage(bytearray(b"\x01\xbf\x00\x13\x00\x01"))
+
+        class Source:
+            async def receive(self):
+                yield message
+
+        async def collect():
+            return [received async for received in packet.receive(Source())]
+
+        self.assertEqual(asyncio.run(collect()), [message])
+
     def test_apply_programs_enabled_crc_and_destination_filtering(self):
         device = PacketDevice()
         config = BasicPacketConfig(
@@ -280,6 +312,10 @@ class BasicPacketTests(unittest.TestCase):
         )
         self.assertIn(
             ("write", Spirit1Registers.PCKT_FLT_GOALS_3, (0x00,)),
+            device.writes,
+        )
+        self.assertIn(
+            ("write", Spirit1Registers.TX_CTRL_3, (0x00, 0x00, 0x01, 0xC6)),
             device.writes,
         )
         self.assertNotIn(

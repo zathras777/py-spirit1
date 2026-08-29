@@ -42,7 +42,7 @@ def _context(register: Spirit1Registers, value: int) -> str:
         return "PA output-level slot"
     if register == Spirit1Registers.MOD0:
         return (
-            f"modulation={(value >> 4) & 0x03}, "
+            f"modulation field={(value >> 4) & 0x03}, "
             f"BT={'0.5' if value & 0x40 else '1'}, "
             f"data-rate exponent={value & 0x0F}"
         )

@@ -127,6 +127,7 @@ class StackPacketTests(unittest.TestCase):
 
         self.assertIn(("write", 0x4B, (0x42,)), device.calls)
         self.assertIn(("write", 0x4E, (0x24,)), device.calls)
+        self.assertIn(("write", 0x6A, (0xB2, 0xA1)), device.calls)
         self.assertIn(("write", 0x34, (0x00, 0x05)), device.calls)
         self.assertIn(("write_linear_fifo", b"\x10"), device.calls)
 

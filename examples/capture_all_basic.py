@@ -22,9 +22,10 @@ from spirit1 import (
     RadioSession,
     open_spidev,
 )
-from spirit1.enums import CrcMode, Spirit1Modulation
+from spirit1.enums import CrcMode, Spirit1ModulationType
 from spirit1.irq import IRQ, IRQConfig, SpiritIrq
 from spirit1.qi import QI, QIConfig
+from spirit1.radio_config import ModulationConfig
 from spirit1.timer import Timer, TimerConfig
 
 
@@ -32,15 +33,15 @@ def basic_config() -> BasicPacketConfig:
     """Return the known framing, with all Basic acceptance filters disabled."""
     return BasicPacketConfig(
         packet=PacketConfig(
-            preamble_length=5,
+            preamble_length=4,
             sync_words=(0x5A, 0x47, 0x52, 0x50),
             length_width=7,
             crc_mode=CrcMode.CRC_MODE_864CBF,
             fec=True,
             data_whitening=True,
         ),
-        control_length=4,
-        address_field=True,
+        control_length=0,
+        address_field=False,
         packet_filter=BasicPacketFilter(enabled=False),
     )
 
@@ -64,9 +65,14 @@ async def capture(args: argparse.Namespace) -> None:
             spirit,
             RadioConfig(
                 xtal_frequency=50_000_000,
-                datarate=50_000,
-                modulation=Spirit1Modulation.GFSK_BT05,
+                #                datarate=50_000,
                 base_frequency=868_200_000,
+                modulation_config=ModulationConfig(
+                    modulation_type=Spirit1ModulationType.GFSK,
+                    bt_sel=True,
+                    datarate_exponent=0x0B,
+                    datarate_mantissa=0x06,
+                ),
             ),
         )
         if not radio.init_device():

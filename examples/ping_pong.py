@@ -20,13 +20,14 @@ from spirit1 import (
     BasicPacket,
     BasicPacketConfig,
     BasicPacketMessage,
+    ModulationConfig,
     PacketConfig,
     PacketSession,
     Radio,
     RadioConfig,
     open_spidev,
 )
-from spirit1.enums import CrcMode, Spirit1Modulation
+from spirit1.enums import CrcMode, Spirit1ModulationType
 from spirit1.irq import IRQ, IRQConfig, SpiritIrq
 from spirit1.qi import QI, QIConfig
 from spirit1.timer import Timer, TimerConfig
@@ -104,8 +105,10 @@ async def run(args: argparse.Namespace) -> None:
             RadioConfig(
                 xtal_frequency=50_000_000,
                 datarate=50_000,
-                modulation=Spirit1Modulation.GFSK_BT05,
                 base_frequency=868_200_000,
+                modulation_config=ModulationConfig(
+                    modulation_type=Spirit1ModulationType.FSK,
+                ),
             ),
         )
         if not radio.init_device():

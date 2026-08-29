@@ -1,8 +1,8 @@
 """Transmit Basic packets using the spirit1 module without needing a peer.
 
-This is a hardware/API smoke test. It uses the same 868.2 MHz, 50 kbps
-configuration as :mod:`example.py`, but transmits a configurable number of
-packets rather than waiting for a ping/pong reply.
+This is a hardware/API smoke test. Configuration uses 868.2 MHz and 50 kbps
+with the FSK modulation. Transmissions are configurable, including the number of
+packets to be sent.
 
 For example::
 
@@ -19,12 +19,13 @@ from spirit1 import (
     BasicPacket,
     BasicPacketConfig,
     BasicPacketMessage,
+    ModulationConfig,
     PacketConfig,
     Radio,
     RadioConfig,
     open_spidev,
 )
-from spirit1.enums import CrcMode, Spirit1Modulation
+from spirit1.enums import CrcMode, Spirit1ModulationType
 from spirit1.irq import IRQ, IRQConfig, SpiritIrq
 
 
@@ -69,8 +70,10 @@ def main() -> None:
             RadioConfig(
                 xtal_frequency=50_000_000,
                 datarate=50_000,
-                modulation=Spirit1Modulation.GFSK_BT05,
                 base_frequency=868_200_000,
+                modulation_config=ModulationConfig(
+                    modulation_type=Spirit1ModulationType.FSK
+                ),
             ),
         )
         if not radio.init_device():

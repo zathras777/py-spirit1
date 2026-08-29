@@ -2,7 +2,7 @@
 
 The output is suitable for saving as a fixture.  It includes the raw RX FIFO
 payload and the packet fields SPIRIT1 exposes through receive-status registers.
-The radio and packet settings intentionally match ``example.py``.
+The radio and packet settings closely match ``example.py``.
 """
 
 from __future__ import annotations
@@ -24,10 +24,11 @@ from spirit1 import (
     ReceivedMessage,
     open_spidev,
 )
-from spirit1.enums import CrcMode, Spirit1Modulation
+from spirit1.enums import CrcMode, Spirit1ModulationType
 from spirit1.irq import IRQ, IRQConfig, SpiritIrq
 from spirit1.qi import QI, QIConfig
 from spirit1.radio import Radio
+from spirit1.radio_config import ModulationConfig
 from spirit1.timer import Timer, TimerConfig
 
 
@@ -65,8 +66,10 @@ async def capture(args: argparse.Namespace) -> None:
             RadioConfig(
                 xtal_frequency=50_000_000,
                 datarate=50_000,
-                modulation=Spirit1Modulation.GFSK_BT05,
                 base_frequency=868_200_000,
+                modulation_config=ModulationConfig(
+                    modulation_type=Spirit1ModulationType.GFSK, bt_sel=True
+                ),
             ),
         )
         if not radio.init_device():

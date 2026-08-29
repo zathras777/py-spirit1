@@ -60,9 +60,9 @@ def open_spidev(
             if callable(close_sdn):
                 _ = close_sdn()
         raise RuntimeError(
-            f"SPI device /dev/spidev{bus}.{device} was not found. " +
-            "Enable SPI in Raspberry Pi configuration (raspi-config or " +
-            "dtparam=spi=on in /boot/firmware/config.txt), then reboot."
+            f"SPI device /dev/spidev{bus}.{device} was not found. "
+            + "Enable SPI in Raspberry Pi configuration (raspi-config or "
+            + "dtparam=spi=on in /boot/firmware/config.txt), then reboot."
         ) from error
     except BaseException:
         spi.close()

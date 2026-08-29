@@ -114,6 +114,27 @@ It prints raw FIFO payload, all control-status bytes, address/CRC snapshots,
 and RSSI/SQI/PQI values. It is useful for protocol discovery, but its
 `PacketConfig` must still match the transmitter's on-air framing.
 
+For an installable raw-capture tool, use `spirit1-monitor`. It uses
+`RawBasicPacket`, so sender address and control bytes stay in the initial
+payload bytes rather than being decoded as one particular Basic-packet layout.
+Its defaults match the IDS01A4 profile used by the examples; use `--help` to
+adjust the radio or framing parameters for another transmitter.
+
+```shell
+spirit1-monitor --count 10
+spirit1-monitor --sync 5a475250 --preamble-length 4 --length-width 7 \
+    --output captures.jsonl
+```
+
+In an interactive terminal it uses a split-screen display: the left 30% shows
+the configuration being listened for, while the right side lists frames. Press
+`p` to pause or resume reception, `q` or `Esc` to quit, and use the arrow keys
+or Page Up/Page Down to inspect older frames. `--output` additionally appends a JSONL record per frame, suitable for
+later tests or analysis. Use `--json` when stdout should be JSONL, or
+`--no-screen` for readable one-line records, and `--include-invalid-crc` to
+keep CRC-failed frames. `--sqi-threshold` (0--3) and `--pqi-threshold`
+(0--15) configure the corresponding SPIRIT1 signal-quality thresholds.
+
 ### Coordinating receive and transmit
 
 `PacketSession` is the preferred owner of a radio used for both receiving and
@@ -151,7 +172,7 @@ from spirit1.enums import CrcMode
 
 config = BasicPacketConfig(
     packet=PacketConfig(
-        preamble_length=5,
+        preamble_length=4,
         sync_words=(0x5A, 0x47, 0x52, 0x50),
         crc_mode=CrcMode.CRC_MODE_1021,
     ),
@@ -169,6 +190,26 @@ With filtering enabled, CRC checking is selected by default when a CRC mode is
 configured. A packet is delivered only when every selected criterion passes.
 Set `enabled=False` to inspect all packets in software instead.
 
+### Raw Basic-packet capture
+
+`RawBasicPacket` applies Basic framing with address and control fields disabled.
+Those bytes are consequently retained at the start of each received payload,
+which is useful when compatible senders use different header layouts. It is
+receive-only and should be used with `RadioSession`:
+
+```python
+from spirit1 import PacketConfig, RadioSession, RawBasicPacket
+
+raw_basic = RawBasicPacket(spirit, PacketConfig(sync_words=(0x5A, 0x47, 0x52, 0x50)))
+raw_basic.apply()
+
+session = RadioSession(spirit, irq)
+session.set_persistent_rx(True)
+async for frame in session.receive():
+    # frame.payload includes any sender address and control bytes.
+    print(frame.payload)
+```
+
 ### Configuration layers
 
 `RadioConfig` contains RF/PHY settings such as frequency, data rate,
@@ -176,6 +217,11 @@ modulation, bandwidth, and AFC. `PacketConfig` contains framing shared by the
 SPIRIT1 hardware packet formats: preamble, sync words, length mode, CRC, FEC,
 and whitening. `BasicPacketConfig` and `StackPacketConfig` compose a
 `PacketConfig` and add only their format-specific fields.
+
+`RadioConfig.datarate` selects how MOD1/MOD0's rate fields are applied. An
+integer requests the closest representable rate; `None` writes the exact
+mantissa and exponent supplied in `ModulationConfig`. `get_datarate()` always
+returns the actual rate represented by the device registers.
 
 For variable-length packets (`fixed_length=False`), set `length_width` to the
 number of bits in the on-air length field; every peer must use the same value.

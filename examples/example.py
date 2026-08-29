@@ -6,14 +6,16 @@ from spirit1 import (
     PacketConfig,
     PacketSession,
     RadioConfig,
+    dump_configuration,
     format_basic_packet,
     open_spidev,
 )
 from spirit1.basic_packet import BasicPacket, BasicPacketConfig, BasicPacketFilter
-from spirit1.enums import CrcMode, Spirit1Modulation
+from spirit1.enums import CrcMode, Spirit1ModulationType
 from spirit1.irq import IRQ, IRQConfig, SpiritIrq
 from spirit1.qi import QI, QIConfig
 from spirit1.radio import Radio
+from spirit1.radio_config import ModulationConfig
 from spirit1.timer import Timer, TimerConfig
 
 logging.basicConfig(
@@ -29,8 +31,6 @@ async def main():
     spirit = open_spidev(bus=0, device=0, speed_hz=250_000, sdn=4)
 
     sdn_value = spirit.get_sdn_value()
-    print(f"SDN: {'high (shutdown)' if sdn_value else 'low (operating)'}")
-
     if sdn_value is True:
         raise RuntimeError("SPIRIT1 SDN is high; refusing to continue")
 
@@ -41,9 +41,13 @@ async def main():
             spirit,
             RadioConfig(
                 xtal_frequency=50_000_000,
-                datarate=50_000,
-                modulation=Spirit1Modulation.GFSK_BT05,
                 base_frequency=868_200_000,
+                modulation_config=ModulationConfig(
+                    modulation_type=Spirit1ModulationType.GFSK,
+                    bt_sel=True,
+                    datarate_exponent=0x0B,
+                    datarate_mantissa=0x06,
+                ),
             ),
         )
         if not radio.init_device():
@@ -53,16 +57,16 @@ async def main():
             spirit,
             BasicPacketConfig(
                 packet=PacketConfig(
-                    preamble_length=5,
+                    preamble_length=4,
                     sync_words=(0x5A, 0x47, 0x52, 0x50),
                     length_width=7,
                     crc_mode=CrcMode.CRC_MODE_864CBF,
                     fec=True,
                     data_whitening=True,
                 ),
-                control_length=4,
-                address_field=True,
-                packet_filter=BasicPacketFilter(enabled=True),
+                control_length=3,
+                address_field=False,
+                packet_filter=BasicPacketFilter(enabled=False),
             ),
         )
         if not packet.apply():
@@ -82,8 +86,12 @@ async def main():
         ).apply():
             raise RuntimeError("Unable to apply the timer configuration")
 
+        radio.set_rssi_threshold_dbm(-124)
+
         session = PacketSession(packet, irq)
         session.set_persistent_rx(True)
+
+        print(dump_configuration(spirit))
 
         print(f"Trying to receive {packet_count} messages.")
         received = 0

@@ -98,6 +98,40 @@ class RadioSessionTests(unittest.TestCase):
         self.assertEqual(calls[0][3], 0)
         self.assertTrue(running)
 
+    def test_pause_and_resume_control_the_receiver(self):
+        async def run():
+            receiver = SessionReceiver()
+            session = RadioSession(None, object(), receiver=receiver)
+            await session.start()
+            await receiver.started.wait()
+            await session.pause()
+            await receiver.stopped.wait()
+            paused = session.is_paused, receiver.should_run
+            await session.resume()
+            await asyncio.sleep(0)
+            resumed = session.is_paused, receiver.should_run
+            await session.close()
+            return paused, resumed
+
+        paused, resumed = asyncio.run(run())
+        self.assertEqual(paused, (True, False))
+        self.assertEqual(resumed, (False, True))
+
+    def test_transmit_does_not_resume_a_deliberately_paused_session(self):
+        async def run():
+            receiver = SessionReceiver()
+            packet = SessionPacket(receiver)
+            session = RadioSession(None, object(), receiver=receiver)
+            await session.start()
+            await receiver.started.wait()
+            await session.pause()
+            self.assertTrue(await session.transmit(packet, BasicPacketMessage(b"")))
+            result = session.is_paused, receiver.should_run
+            await session.close()
+            return result
+
+        self.assertEqual(asyncio.run(run()), (True, False))
+
     def test_packet_session_binds_decode_and_transmit_to_one_packet_type(self):
         async def run():
             receiver = SessionReceiver()

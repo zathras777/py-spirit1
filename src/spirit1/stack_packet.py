@@ -234,7 +234,9 @@ class StackPacket:
             raise ValueError(
                 "Not enough control-data bytes for the configured packet format"
             )
-        values = control_data[: self.config.control_length]
+        # TX_CTRL_0 is the first on-air control byte, but register addresses
+        # run from TX_CTRL_3 to TX_CTRL_0.
+        values = reversed(control_data[: self.config.control_length])
         register = Spirit1Registers.TX_CTRL_3 + (4 - self.config.control_length)
         _ = self.spirit.write_registers(register, *values)
 

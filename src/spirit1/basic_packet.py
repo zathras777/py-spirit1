@@ -268,7 +268,10 @@ class BasicPacket:
             raise ValueError(
                 "Not enough control-data bytes for the configured packet format"
             )
-        values = control_data[: self.config.control_length]
+        # SPIRIT1 transmits TX_CTRL_0 first, while its register block is
+        # addressed from TX_CTRL_3 to TX_CTRL_0. Keep the public bytes in
+        # on-air order and reverse only for this register layout.
+        values = reversed(control_data[: self.config.control_length])
         register = Spirit1Registers.TX_CTRL_3 + (4 - self.config.control_length)
         self.spirit.write_registers(register, *values)
 

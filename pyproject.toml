@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spirit1"
-version = "0.2.1"
+version = "0.3.0"
 description = "Python driver for the STMicroelectronics SPIRIT1 RF transceiver"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -19,6 +19,9 @@ classifiers = [
 hardware = ["spidev"]
 gpio = ["gpiozero", "lgpio; sys_platform == 'linux'"]
 raspberry-pi = ["spidev", "gpiozero", "lgpio"]
+
+[project.scripts]
+spirit1-monitor = "spirit1.monitor:main"
 
 [project.urls]
 Homepage = "https://github.com/zathras777/py-spirit1"

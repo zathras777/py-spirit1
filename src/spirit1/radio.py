@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import replace
 
 from .device import Spirit1Device
-from .enums import CarrierSenseMode, Spirit1Modulation
+from .enums import CarrierSenseMode, Spirit1ModulationType
 from .frequency import Frequency
-from .radio_config import RadioConfig
+from .radio_config import ModulationConfig, RadioConfig
 from .registers import Spirit1Registers
 
 logger = logging.getLogger(__name__)
@@ -50,19 +51,23 @@ class Radio:
         self.config.channel_number = value
 
     @property
-    def modulation(self) -> Spirit1Modulation:
-        return self.config.modulation
+    def modulation_type(self) -> Spirit1ModulationType:
+        """Return the MOD0 modulation-type field."""
+        return self.config.modulation_config.modulation_type
 
-    @modulation.setter
-    def modulation(self, value: Spirit1Modulation) -> None:
-        self.config.modulation = value
+    @modulation_type.setter
+    def modulation_type(self, value: Spirit1ModulationType) -> None:
+        self.config.modulation_config = replace(
+            self.config.modulation_config,
+            modulation_type=value,
+        )
 
     @property
-    def datarate(self) -> int:
+    def datarate(self) -> int | None:
         return self.config.datarate
 
     @datarate.setter
-    def datarate(self, value: int) -> None:
+    def datarate(self, value: int | None) -> None:
         self.config.datarate = value
 
     @property
@@ -117,7 +122,7 @@ class Radio:
     def frequency_base(self, value: Frequency) -> None:
         self.config.frequency_base = value
 
-    def get_settings(self) -> dict[str, int]:
+    def get_settings(self) -> dict[str, int | None | dict[str, int | bool]]:
         return self.config.as_dict()
 
     def validate(self) -> bool:
@@ -128,12 +133,14 @@ class Radio:
 
     def update_from_device(self) -> None:
         """Read radio configuration values from the device."""
+        self.config.modulation_config = self.get_modulation_config()
+        self.datarate = None
         self.get_reference_divider()
         self.get_channel_number()
         self.get_channel_space()
         self.get_frequency_base()
         self.get_frequency_offset()
-        self.get_datarate()
+        self.datarate = self.get_datarate()
 
     def init_device(self) -> bool:
         """Validate and apply the current configuration to the device."""
@@ -152,10 +159,12 @@ class Radio:
         self.write_frequency_offset()
         self.write_channel_number()
         self.write_channel_space()
-        self.write_datarate_me()
+        if self.datarate is None:
+            _ = self.set_modulation_config(self.config.modulation_config)
+        else:
+            _ = self.set_datarate(self.datarate)
         self.write_frequency_deviation_me()
         self.write_channel_bandwidth_me()
-        self.write_modulation()
 
         self.spirit.set_register_bit(Spirit1Registers.AFC_2, 7, True)
         # Set the IQC correction optimal values
@@ -295,12 +304,34 @@ class Radio:
         self.frequency_base = poss
         return self.write_frequency_base()
 
-    def set_modulation_scheme(self, scheme: Spirit1Modulation) -> None:
-        self.modulation = scheme
-        self.write_modulation()
+    def set_modulation_type(self, modulation_type: Spirit1ModulationType) -> None:
+        """Set MOD0's modulation-type field without altering the data rate."""
+        self.modulation_type = modulation_type
+        self.write_modulation_type()
 
-    def write_modulation(self):
-        self.spirit.update_register(Spirit1Registers.MOD0, 0x8F, self.modulation.value)
+    def get_modulation_config(self) -> ModulationConfig:
+        """Read and decode the paired ``MOD1`` and ``MOD0`` registers."""
+        values = self.spirit.read_register_block(Spirit1Registers.MOD1, 2)
+        return ModulationConfig.from_registers(
+            mod0_value=values[1], mod1_value=values[0]
+        )
+
+    def set_modulation_config(self, config: ModulationConfig) -> int:
+        """Apply an exact MOD1/MOD0 configuration and return its data rate."""
+        errors = config.validate()
+        if errors:
+            raise ValueError("; ".join(errors))
+        self.spirit.write_registers(
+            Spirit1Registers.MOD1, config.mod1_value, config.mod0_value
+        )
+        self.config.modulation_config = config
+        self.datarate = None
+        return self._calculate_datarate(config)
+
+    def write_modulation_type(self) -> None:
+        """Apply MOD0's modulation fields while preserving its exponent."""
+        value = self.config.modulation_config.mod0_value & 0xF0
+        self.spirit.update_register(Spirit1Registers.MOD0, 0x0F, value)
 
     def write_if_offsets(self):
         if_off = (3.0 * 480140) / (self.xtal_frequency >> 12) - 64
@@ -330,33 +361,40 @@ class Radio:
             return False
         return True
 
-    def get_datarate(self):
-        factor = 5 + int(self.digital_divider)
-        val = self.spirit.read_register_block(Spirit1Registers.MOD1, 2)
-        self.datarate = ((self.xtal_frequency >> factor) * (256 + val[0])) >> (
-            23 - (val[1] & 0x0F)
+    def get_datarate(self) -> int:
+        """Read and return the data rate currently represented by MOD1/MOD0."""
+        modulation = self.get_modulation_config()
+        self.config.modulation_config = modulation
+        return self._calculate_datarate(modulation)
+
+    def set_datarate(self, rate: int) -> int:
+        """Configure the closest representable data rate and return it."""
+        modulation = self.calculate_datarate_config(rate)
+        self.spirit.write_registers(
+            Spirit1Registers.MOD1, modulation.mod1_value, modulation.mod0_value
         )
-
-    def set_datarate(self, rate: int):
+        self.config.modulation_config = modulation
+        actual_rate = self._calculate_datarate(modulation)
         self.datarate = rate
-        self.write_datarate_me()
+        return actual_rate
 
-    def write_datarate_me(self):
+    def calculate_datarate_config(self, rate: int) -> ModulationConfig:
+        """Return the closest MOD1/MOD0 representation of ``rate`` in bit/s."""
+        if not 100 < rate < 510_000:
+            raise ValueError("Datarate must be between 100 and 510000 bit/s")
         pce: int = -1
         factor: int = 20 + int(self.digital_divider)
         for i in range(15, -1, -1):
-            if self.datarate >= (self.xtal_frequency >> int(factor - i)):
+            if rate >= (self.xtal_frequency >> int(factor - i)):
                 pce = i
                 break
 
         if pce == -1:
             pce = 0
-        self.spirit.update_register(Spirit1Registers.MOD0, 0xF0, pce)
 
         factor = 5 + int(self.digital_divider)
         mantissa_base = (
-            int(self.datarate * ((1 << (23 - pce)) / (self.xtal_frequency >> factor)))
-            - 256
+            int(rate * ((1 << (23 - pce)) / (self.xtal_frequency >> factor))) - 256
         )
         candidates = [
             mantissa
@@ -370,11 +408,27 @@ class Radio:
         pcm = min(
             candidates,
             key=lambda mantissa: abs(
-                self.datarate
+                rate
                 - (((256 + mantissa) * (self.xtal_frequency >> factor)) >> (23 - pce))
             ),
         )
-        self.spirit.write_registers(Spirit1Registers.MOD1, pcm)
+        return replace(
+            self.config.modulation_config,
+            datarate_exponent=pce,
+            datarate_mantissa=pcm,
+        )
+
+    def write_datarate_me(self) -> int:
+        """Compatibility wrapper for :meth:`set_datarate`."""
+        if self.datarate is None:
+            raise RuntimeError("No calculated data rate is configured")
+        return self.set_datarate(self.datarate)
+
+    def _calculate_datarate(self, modulation: ModulationConfig) -> int:
+        factor = 5 + int(self.digital_divider)
+        return ((self.xtal_frequency >> factor) * (256 + modulation.mod1_value)) >> (
+            23 - modulation.datarate_exponent
+        )
 
     def write_frequency_deviation_me(self):
         xtal_div_tmp = self.xtal_frequency / (1 << 18)

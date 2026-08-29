@@ -17,7 +17,8 @@ from .formatting import (
 from .gpio import GpioZeroShutdownPin, ShutdownPin, open_gpiozero_sdn
 from .packet_config import PacketConfig
 from .radio import Radio
-from .radio_config import RadioConfig
+from .radio_config import ModulationConfig, RadioConfig
+from .raw_basic_packet import RawBasicPacket
 from .receiver import ReceivedMessage, Receiver
 from .registers import Spirit1Registers
 from .session import PacketSession, RadioSession
@@ -30,7 +31,7 @@ from .stack_packet import (
     StackPacketMessage,
 )
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 __all__ = [
     "BasicPacket",
@@ -39,11 +40,13 @@ __all__ = [
     "BasicPacketMessage",
     "ExperimentalStackPacketWarning",
     "GpioZeroShutdownPin",
+    "ModulationConfig",
     "PacketConfig",
     "PacketSession",
     "Radio",
     "RadioConfig",
     "RadioSession",
+    "RawBasicPacket",
     "ReceivedMessage",
     "Receiver",
     "ShutdownPin",

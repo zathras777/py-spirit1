@@ -70,6 +70,7 @@ class Receiver:
         self.irq: IRQ = irq
         self.poll_interval: float = poll_interval
         self.ignore_invalid_crc: bool = ignore_invalid_crc
+        self.persistent_rx: bool = False
         self.should_run: bool = True
         self.debug: bool = False
 
@@ -78,6 +79,7 @@ class Receiver:
 
     def set_persistent_rx(self, enabled: bool) -> None:
         self.spirit.set_register_bit(Spirit1Registers.PROTOCOL_0, 1, enabled)
+        self.persistent_rx = enabled
 
     def stop(self) -> None:
         """Stop receiving and return the radio to READY while SPI is available."""
@@ -104,6 +106,16 @@ class Receiver:
                     buffer.extend(self._read_fifo())
                 if IRQ.check_flag(status, SpiritIrq.RX_TIMEOUT):
                     logger.info("RX timeout received")
+                    if self.persistent_rx:
+                        # A timeout stops the packet engine even with
+                        # persistent RX enabled. Restore the receive state
+                        # instead of ending the session's background stream.
+                        _ = self.spirit.sabort()
+                        _ = self.spirit.flush_rx_fifo()
+                        if not self.spirit.start_rx():
+                            raise RuntimeError("Unable to re-enter RX after timeout")
+                        await asyncio.sleep(self.poll_interval)
+                        continue
                     break
                 if IRQ.check_flag(status, SpiritIrq.RX_DATA_READY):
                     buffer.extend(self._read_fifo())

@@ -33,12 +33,11 @@ class Spirit1State(IntEnum):
     TX = 0x5F
 
 
-class Spirit1Modulation(IntEnum):
+class Spirit1ModulationType(IntEnum):
     FSK = 0x00  # 2-FSK modulation selected
-    GFSK_BT1 = 0x10  # GFSK modulation selected with BT=1
-    GFSK_BT05 = 0x50  # GFSK modulation selected with BT=0.5
-    ASK_OOK = 0x20  # ASK or OOK modulation selected. ASK will use power ramping
-    MSK = 0x30  # MSK modulation selected
+    GFSK = 0x01  # GFSK modulation selected
+    ASK_OOK = 0x02  # ASK or OOK modulation selected. ASK will use power ramping
+    MSK = 0x03  # MSK modulation selected
 
 
 class CarrierSenseMode(IntEnum):

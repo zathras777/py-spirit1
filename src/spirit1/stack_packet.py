@@ -101,7 +101,7 @@ class StackPacket:
             Spirit1Registers.PKTCTRL_4,
             0x10 | self.config.control_length,  # ADDRESS_LEN = 2 for STack.
             0xC0 | (framing.length_width - 1),  # PCKT_FRMT = STack.
-            (framing.preamble_length << 3)
+            ((framing.preamble_length - 1) << 3)
             | ((framing.sync_length - 1) << 1)
             | int(not framing.fixed_length),
             (int(framing.crc_mode) << 5)

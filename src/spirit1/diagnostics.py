@@ -89,7 +89,7 @@ def _context(register: Spirit1Registers, value: int) -> str:
         )
     if register == Spirit1Registers.PKTCTRL_2:
         return (
-            f"preamble bytes={(value >> 3) & 0x1F}, "
+            f"preamble bytes={((value >> 3) & 0x1F) + 1}, "
             f"sync bytes={((value >> 1) & 0x03) + 1}, "
             f"{'variable' if value & 0x01 else 'fixed'} length"
         )

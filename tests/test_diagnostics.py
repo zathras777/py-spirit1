@@ -45,3 +45,10 @@ class DiagnosticsTests(unittest.TestCase):
     def test_format_configuration_rejects_invalid_register_values(self):
         with self.assertRaises(ValueError):
             format_configuration({0x22: 0x100})
+
+    def test_format_configuration_decodes_zero_based_preamble_length(self):
+        output = format_configuration({Spirit1Registers.PKTCTRL_2: 0x23})
+
+        self.assertIn("preamble bytes=5", output)
+        self.assertIn("sync bytes=2", output)
+        self.assertIn("variable length", output)

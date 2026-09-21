@@ -76,7 +76,7 @@ class StackPacketTests(unittest.TestCase):
         with self.assertWarns(ExperimentalStackPacketWarning):
             self.assertTrue(packet.apply())
 
-        self.assertEqual(device.calls[2][2], (0x12, 0xC7, 0x2B, 0x60))
+        self.assertEqual(device.calls[2][2], (0x12, 0xC7, 0x23, 0x60))
         self.assertEqual(device.calls[-2], ("bit", (0x50, 3, True)))
         self.assertEqual(device.calls[-1], ("bit", (0x50, 2, False)))
 

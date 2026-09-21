@@ -79,7 +79,7 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(any("PQI threshold" in line and "8" in line for line in lines))
         self.assertIn("q / Esc: quit", lines)
 
-    def test_message_record_preserves_raw_and_status_fields(self):
+    def test_message_record_preserves_raw_payload_and_crc_only(self):
         message = ReceivedMessage(
             payload=bytearray(b"\x01\xbf\x00"),
             crc_valid=True,
@@ -96,7 +96,8 @@ class MonitorTests(unittest.TestCase):
         record = message_record(message)
 
         self.assertEqual(record["payload"], "01bf00")
-        self.assertEqual(record["packet_status"]["control_data"], "1020")
+        self.assertEqual(record["crc"], "aabbcc")
+        self.assertNotIn("packet_status", record)
         self.assertIn("payload=01bf00", format_message(record))
         self.assertIn("crc_valid", format_message(record))
 

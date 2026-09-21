@@ -57,15 +57,15 @@ async def main():
             spirit,
             BasicPacketConfig(
                 packet=PacketConfig(
-                    preamble_length=4,
+                    preamble_length=5,
                     sync_words=(0x5A, 0x47, 0x52, 0x50),
                     length_width=7,
                     crc_mode=CrcMode.CRC_MODE_864CBF,
                     fec=True,
                     data_whitening=True,
                 ),
-                control_length=3,
-                address_field=False,
+                control_length=4,
+                address_field=True,
                 packet_filter=BasicPacketFilter(enabled=False),
             ),
         )

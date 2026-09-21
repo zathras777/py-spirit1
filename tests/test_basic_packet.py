@@ -128,7 +128,7 @@ class BasicPacketTests(unittest.TestCase):
 
         self.assertTrue(BasicPacket(device, config).apply())
 
-        self.assertEqual(device.writes[-2][2], (0x0A, 0x0F, 0x2B, 0x60))
+        self.assertEqual(device.writes[-2][2], (0x0A, 0x0F, 0x23, 0x60))
         self.assertEqual(device.writes[-1][2], (0x47, 0x5A))
 
     def test_apply_uses_length_width_for_variable_packets(self):
@@ -140,7 +140,7 @@ class BasicPacketTests(unittest.TestCase):
         self.assertTrue(BasicPacket(device, config).apply())
 
         self.assertIn(
-            ("write", Spirit1Registers.PKTCTRL_4, (0x00, 0x06, 0x09, 0x00)),
+            ("write", Spirit1Registers.PKTCTRL_4, (0x00, 0x06, 0x01, 0x00)),
             device.writes,
         )
         self.assertNotIn(
@@ -192,7 +192,7 @@ class BasicPacketTests(unittest.TestCase):
 
         self.assertTrue(packet.apply())
         self.assertIn(
-            ("write", Spirit1Registers.PKTCTRL_4, (0x00, 0x06, 0x2F, 0x00)),
+            ("write", Spirit1Registers.PKTCTRL_4, (0x00, 0x06, 0x27, 0x00)),
             device.writes,
         )
         self.assertFalse(hasattr(packet, "transmit"))

@@ -121,7 +121,7 @@ class BasicPacket:
         packet_control = [
             (int(self.config.address_field) << 3) | self.config.control_length,
             framing.length_width - 1,
-            (framing.preamble_length << 3)
+            ((framing.preamble_length - 1) << 3)
             | ((framing.sync_length - 1) << 1)
             | int(not framing.fixed_length),
             (int(framing.crc_mode) << 5)

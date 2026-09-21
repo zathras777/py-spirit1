@@ -85,15 +85,6 @@ class MonitorArgs(argparse.Namespace):
     verbose: bool = False
 
 
-class PacketStatusRecord(TypedDict):
-    """Packet-status registers captured alongside one raw frame."""
-
-    destination_address: int | None
-    source_address: int | None
-    control_data: str
-    crc: str
-
-
 class CaptureRecord(TypedDict):
     """JSON-serializable raw receive snapshot."""
 
@@ -104,7 +95,7 @@ class CaptureRecord(TypedDict):
     sqi: int | None
     pqi: int | None
     agc_word: int | None
-    packet_status: PacketStatusRecord
+    crc: str
 
 
 def parse_sync_words(value: str) -> tuple[int, ...]:
@@ -131,12 +122,7 @@ def message_record(message: ReceivedMessage) -> CaptureRecord:
         "sqi": message.sqi,
         "pqi": message.pqi,
         "agc_word": message.agc_word,
-        "packet_status": {
-            "destination_address": message.destination_address,
-            "source_address": message.source_address,
-            "control_data": message.control_data.hex(),
-            "crc": message.crc.hex(),
-        },
+        "crc": message.crc.hex(),
     }
 
 

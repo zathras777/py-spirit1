@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from .device import Spirit1Device
-from .enums import CrcMode
+from .enums import CrcMode, Spirit1Commands
 from .irq import IRQ, SpiritIrq
 from .packet_config import PacketConfig
 from .receiver import ReceivedMessage, ReceivedMessageSource
@@ -233,20 +233,32 @@ class BasicPacket:
             # IRQ status is read-clear; discard configuration or prior-TX
             # events before starting the transmission being observed.
             _ = irq.get_status()
-        if not self.spirit.start_tx():
-            return False
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        if irq is not None:
+            # TX may finish before a status poll ever observes the TX state.
+            # Strobe once and use the latched completion/error IRQs instead.
+            self.spirit.send_command(Spirit1Commands.TX)
+        elif not self.spirit.start_tx():
+            self.spirit.sabort()
+            return False
+
+        while True:
             if irq is not None:
                 status = irq.get_status()
                 if IRQ.check_flag(status, SpiritIrq.TX_FIFO_ERROR):
+                    self.spirit.sabort()
                     return False
                 if IRQ.check_flag(status, SpiritIrq.TX_DATA_SENT):
                     return True
             elif not self.spirit.linear_fifo_tx_size():
                 return True
-            time.sleep(0.01)
-        return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                # Completion is unconfirmed; stop any ongoing TX before RX
+                # is restored by the session or the caller attempts a retry.
+                self.spirit.sabort()
+                return False
+            time.sleep(min(0.01, remaining))
 
     def _decode_crc(self, raw_message: ReceivedMessage) -> bytes | None:
         if self.config.packet.crc_mode == CrcMode.CRC_MODE_OFF:

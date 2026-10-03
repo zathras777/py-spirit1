@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from unittest.mock import MagicMock, patch
 
 from spirit1.basic_packet import (
     BasicPacket,
@@ -7,13 +8,14 @@ from spirit1.basic_packet import (
     BasicPacketFilter,
     BasicPacketMessage,
 )
-from spirit1.enums import CrcMode
+from spirit1.enums import CrcMode, Spirit1Commands
 from spirit1.formatting import (
     basic_packet_to_dict,
     format_basic_packet,
     format_basic_packet_one_line,
     to_dict,
 )
+from spirit1.irq import SpiritIrq
 from spirit1.packet_config import PacketConfig
 from spirit1.raw_basic_packet import RawBasicPacket
 from spirit1.receiver import ReceivedMessage
@@ -50,6 +52,13 @@ class PacketDevice:
 
     def start_tx(self):
         self.writes.append(("start_tx",))
+        return True
+
+    def send_command(self, command):
+        self.writes.append(("command", command))
+
+    def sabort(self):
+        self.writes.append(("abort",))
         return True
 
     def linear_fifo_tx_size(self):
@@ -330,3 +339,38 @@ class BasicPacketTests(unittest.TestCase):
 
         self.assertTrue(packet.transmit(BasicPacketMessage(payload=b"test"), irq=irq))
         self.assertEqual(irq.status_reads, 2)
+
+
+class TransmitCompletionTests(unittest.TestCase):
+    def setUp(self):
+        self.device = PacketDevice()
+        self.device.start_tx = MagicMock(side_effect=AssertionError("must not poll TX state"))
+        self.packet = BasicPacket(self.device, BasicPacketConfig())
+        self.message = BasicPacketMessage(payload=b"\x03")
+
+    def test_short_packet_succeeds_without_observing_tx_state(self):
+        irq = MagicMock()
+        irq.get_status.side_effect = [0, SpiritIrq.TX_DATA_SENT.value]
+        self.assertTrue(self.packet.transmit(self.message, irq=irq))
+        self.assertIn(("command", Spirit1Commands.TX), self.device.writes)
+        self.assertNotIn(("abort",), self.device.writes)
+
+    def test_stale_completion_is_not_success_and_timeout_aborts(self):
+        irq = MagicMock()
+        irq.get_status.side_effect = [SpiritIrq.TX_DATA_SENT.value, 0]
+        with patch("spirit1.basic_packet.time.monotonic", side_effect=[0, 1]):
+            self.assertFalse(self.packet.transmit(self.message, irq=irq))
+        self.assertIn(("abort",), self.device.writes)
+
+    def test_fifo_error_aborts_even_if_completion_is_also_set(self):
+        irq = MagicMock()
+        irq.get_status.side_effect = [0, SpiritIrq.TX_FIFO_ERROR.value | SpiritIrq.TX_DATA_SENT.value]
+        self.assertFalse(self.packet.transmit(self.message, irq=irq))
+        self.assertIn(("abort",), self.device.writes)
+
+    def test_completion_at_deadline_is_checked_before_timeout(self):
+        irq = MagicMock()
+        irq.get_status.side_effect = [0, 0, SpiritIrq.TX_DATA_SENT.value]
+        with patch("spirit1.basic_packet.time.monotonic", side_effect=[0, 0.995]), \
+                patch("spirit1.basic_packet.time.sleep"):
+            self.assertTrue(self.packet.transmit(self.message, irq=irq))

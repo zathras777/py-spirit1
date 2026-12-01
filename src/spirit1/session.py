@@ -231,7 +231,13 @@ class RadioSession:
         timeout: float,
     ) -> bool:
         """Run a synchronous packet transmitter while RX is paused."""
-        return await asyncio.to_thread(transmit, message, timeout, self.irq)
+        def send_and_restore_rx() -> bool:
+            sent = transmit(message, timeout, self.irq)
+            if sent and isinstance(self.receiver, Receiver) and not self._paused:
+                self.receiver.arm_after_transmit()
+            return sent
+
+        return await asyncio.to_thread(send_and_restore_rx)
 
     def _start_receiver(self) -> None:
         if self._receiver_task is None or self._receiver_task.done():

@@ -1,8 +1,9 @@
 import asyncio
+import threading
 import unittest
 
 from spirit1.basic_packet import BasicPacket, BasicPacketMessage
-from spirit1.receiver import ReceivedMessage
+from spirit1.receiver import ReceivedMessage, Receiver
 from spirit1.session import PacketSession, RadioSession
 
 
@@ -43,6 +44,39 @@ class SessionPacket(BasicPacket):
 
 
 class RadioSessionTests(unittest.TestCase):
+    def test_transmit_arms_rx_in_worker_before_returning(self):
+        class TrackingReceiver(Receiver):
+            def __init__(self):
+                self.should_run = True
+                self.arm_thread = None
+
+            def arm_after_transmit(self):
+                self.arm_thread = threading.get_ident()
+
+            def stop(self):
+                self.should_run = False
+
+            async def receive(self):
+                self.should_run = True
+                while self.should_run:
+                    await asyncio.sleep(0.01)
+                    if False:
+                        yield ReceivedMessage()
+
+        async def run():
+            receiver = TrackingReceiver()
+            session = RadioSession(None, object(), receiver=receiver)
+            loop_thread = threading.get_ident()
+            self.assertTrue(await session.transmit_with(
+                lambda message, timeout, irq: True, object()))
+            arm_thread = receiver.arm_thread
+            await session.close()
+            return arm_thread, loop_thread
+
+        arm_thread, loop_thread = asyncio.run(run())
+        self.assertIsNotNone(arm_thread)
+        self.assertNotEqual(arm_thread, loop_thread)
+
     def test_receive_buffers_raw_frames(self):
         async def run():
             receiver = SessionReceiver()

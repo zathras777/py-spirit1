@@ -73,6 +73,7 @@ class Receiver:
         self.persistent_rx: bool = False
         self.should_run: bool = True
         self.debug: bool = False
+        self._prearmed: bool = False
 
     def get_persistent_rx(self) -> bool:
         return self.spirit.get_register_bit(Spirit1Registers.PROTOCOL_0, 1)
@@ -83,18 +84,34 @@ class Receiver:
 
     def stop(self) -> None:
         """Stop receiving and return the radio to READY while SPI is available."""
-        if not self.should_run:
+        was_prearmed = self._prearmed
+        self._prearmed = False
+        if not self.should_run and not was_prearmed:
             return
         self.should_run = False
         _ = self.spirit.sabort()
 
+    def arm_after_transmit(self) -> None:
+        """Enter RX in the TX worker before returning control to the event loop."""
+        self._prearmed = False
+        if not self.spirit.flush_rx_fifo():
+            raise RuntimeError("Unable to flush the RX FIFO after TX")
+        if not self.spirit.start_rx():
+            raise RuntimeError("Unable to enter RX after TX")
+        self._prearmed = True
+
     async def receive(self) -> AsyncIterator[ReceivedMessage]:
         buffer = bytearray()
         self.should_run = True
-        if not self.spirit.flush_rx_fifo():
-            raise RuntimeError("Unable to flush the RX FIFO")
-        if not self.spirit.start_rx():
-            raise RuntimeError("Unable to enter RX state")
+        if self._prearmed:
+            # The TX worker already entered RX. A second flush here could
+            # discard a reply that arrived during the event-loop handoff.
+            self._prearmed = False
+        else:
+            if not self.spirit.flush_rx_fifo():
+                raise RuntimeError("Unable to flush the RX FIFO")
+            if not self.spirit.start_rx():
+                raise RuntimeError("Unable to enter RX state")
 
         try:
             while self.should_run:

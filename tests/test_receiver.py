@@ -9,11 +9,15 @@ from spirit1.registers import Spirit1Registers
 class ReceiverDevice:
     def __init__(self):
         self.aborts = 0
+        self.flushes = 0
+        self.rx_starts = 0
 
     def flush_rx_fifo(self):
+        self.flushes += 1
         return True
 
     def start_rx(self):
+        self.rx_starts += 1
         return True
 
     def sabort(self):
@@ -53,6 +57,30 @@ class ReceiverIrq:
 
 
 class ReceiverTests(unittest.TestCase):
+    def test_prearmed_rx_keeps_an_immediate_reply_in_fifo(self):
+        async def receive_one():
+            device = ReceiverDevice()
+            receiver = Receiver(device, ReceiverIrq(), poll_interval=0,
+                                ignore_invalid_crc=False)
+            receiver.arm_after_transmit()
+            stream = receiver.receive()
+            message = await stream.__anext__()
+            counts = (device.flushes, device.rx_starts)
+            await stream.aclose()
+            return message, counts
+
+        message, counts = asyncio.run(receive_one())
+        self.assertEqual(message.payload, bytearray([0x12, 0x34]))
+        self.assertEqual(counts, (1, 1))
+
+    def test_stop_aborts_rx_even_if_prearmed_receiver_has_not_run(self):
+        device = ReceiverDevice()
+        receiver = Receiver(device, ReceiverIrq())
+        receiver.should_run = False
+        receiver.arm_after_transmit()
+        receiver.stop()
+        self.assertEqual(device.aborts, 1)
+
     @staticmethod
     async def collect(ignore_invalid_crc):
         receiver = Receiver(

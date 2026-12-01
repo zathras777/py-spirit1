@@ -258,7 +258,7 @@ class BasicPacket:
                 # is restored by the session or the caller attempts a retry.
                 self.spirit.sabort()
                 return False
-            time.sleep(min(0.01, remaining))
+            time.sleep(min(0.001, remaining))
 
     def _decode_crc(self, raw_message: ReceivedMessage) -> bytes | None:
         if self.config.packet.crc_mode == CrcMode.CRC_MODE_OFF:
